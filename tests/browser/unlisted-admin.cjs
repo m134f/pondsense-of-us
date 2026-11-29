@@ -16,6 +16,7 @@ async function check(channel, viewport, mobile = false) {
   try {
     const page = await browser.newPage({ viewport, isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block' });
     let farmerLoggedIn = false;
+    let rejectFarmerLogin = true;
     let rejectedStatus = 401;
     let verifyRequests = 0;
     let optionsRequests = 0;
@@ -40,6 +41,7 @@ async function check(channel, viewport, mobile = false) {
           ++verifyRequests;
           return json({ verified: false }, 400);
         case '/api/login':
+          if (rejectFarmerLogin) return json({ message: 'Invalid mobile number or password.' }, 401);
           farmerLoggedIn = true;
           return json({ user: farmer });
         case '/api/session':
@@ -66,6 +68,7 @@ async function check(channel, viewport, mobile = false) {
 
     assert.equal((await go('/admin/login')).status(), 200);
     await adminLogin.waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Farmer Login' }).count(), 0);
     await noIndex.waitFor({ state: 'attached' });
     assert.equal(await noIndex.getAttribute('content'), robots);
     const card = await page.locator('.admin-access-card').boundingBox();
@@ -89,7 +92,9 @@ async function check(channel, viewport, mobile = false) {
     assert.equal(new URL(page.url()).pathname, '/admin/passkeys/enroll');
 
     await page.getByRole('button', { name: 'Back to admin login' }).click();
-    await page.getByRole('button', { name: 'Farmer Login' }).click();
+    await adminLogin.waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Farmer Login' }).count(), 0);
+    await go('/login');
     await page.getByRole('heading', { name: 'Login', exact: true }).waitFor();
     await noAdminOnFarmer();
     await page.goBack();
@@ -111,9 +116,24 @@ async function check(channel, viewport, mobile = false) {
       await noAdminOnFarmer();
       await page.getByLabel('Mobile number').fill('09111111111');
       await page.getByLabel('Password', { exact: true }).fill('fixture-password');
-      await page.getByRole('button', { name: 'Login', exact: true }).click();
+      const login = page.getByRole('button', { name: 'Login', exact: true });
+      const loginToast = page.locator('.swal2-toast').getByText('Login successful.', { exact: true });
+      await login.click();
+      await page.getByRole('alert').filter({ hasText: 'Invalid mobile number or password.' }).waitFor();
+      assert.equal(await loginToast.count(), 0);
+      rejectFarmerLogin = false;
+      await login.click();
       await page.waitForURL('**/dashboard');
       await page.getByRole('heading', { name: 'Water Quality Monitoring' }).waitFor();
+      await loginToast.waitFor();
+      assert.equal(await page.locator('.farmer-toast').count(), 0);
+      if (channel === 'msedge') {
+        await page.locator('.swal2-toast').getByRole('button', { name: 'Close this dialog' }).click();
+      }
+      await loginToast.waitFor({ state: 'hidden', timeout: 6000 });
+      await page.getByRole('link', { name: 'Session History' }).click();
+      await page.waitForURL('**/history');
+      assert.equal(await page.getByText('Login successful.', { exact: true }).count(), 0);
       await noAdminOnFarmer();
       rejectedStatus = 403;
       await go('/admin/passkeys');
@@ -129,6 +149,7 @@ async function check(channel, viewport, mobile = false) {
 (async () => {
   await check('chrome', { width: 1440, height: 900 });
   await check('msedge', { width: 1440, height: 900 });
+  await check('msedge', { width: 390, height: 760 }, true);
   await check('chrome', { width: 390, height: 844 }, true);
-  await check('chrome', { width: 360, height: 800 }, true);
+  await check('chrome', { width: 320, height: 568 }, true);
 })().catch(error => { console.error(error); process.exitCode = 1; });

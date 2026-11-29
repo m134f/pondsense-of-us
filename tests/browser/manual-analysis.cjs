@@ -9,6 +9,12 @@ async function main() {
     const saved = new Map();
     const posts = [];
     let loseResponse = true;
+    let historyUnavailable = false;
+    const previous = Array.from({ length: 12 }, (_, index) => ({
+      id: String(100 + index), inputMode: 'manual', timestamp: `10/${20 - index}/2026, 8:00:00 AM`,
+      recordedAt: `2026-10-${String(20 - index).padStart(2, '0')}T00:00:00Z`,
+      ph: 7.2, temperature: null, dissolvedOxygen: null, turbidity: null, ammonia: null, bestFish: '', score: null
+    }));
     await page.route('**/api/**', async route => {
       const req = route.request(), path = new URL(req.url()).pathname;
       if (req.method() !== 'GET') {
@@ -16,13 +22,14 @@ async function main() {
         assert.equal(path, '/api/readings', 'manual test must not call other write endpoints');
         const { manualSaveTime, ...values } = posts.at(-1).body;
         const key = JSON.stringify([manualSaveTime, values]);
-        if (!saved.has(key)) saved.set(key, { id: String(saved.size + 1), inputMode: 'manual', timestamp: '11/22/2026, 8:00:00 AM', ph: null, temperature: null, dissolvedOxygen: null, turbidity: null, ammonia: null, bestFish: '', score: null, ...values });
+        if (!saved.has(key)) saved.set(key, { id: String(saved.size + 1), inputMode: 'manual', timestamp: '11/22/2026, 8:00:00 AM', recordedAt: manualSaveTime, ph: null, temperature: null, dissolvedOxygen: null, turbidity: null, ammonia: null, bestFish: '', score: null, ...values });
         if (loseResponse) { loseResponse = false; return route.abort(); }
         return route.fulfill({ json: { saved: true, session: saved.get(key) } });
       }
+      if (path === '/api/readings' && historyUnavailable) return route.fulfill({ status: 503, json: {} });
       const responses = {
         '/api/session': { user: { id: 499, fullName: 'Test Owner', role: 'farmer', mustChangePassword: false }, fishpenAssignment: { id: 42, name: 'Test Fishpen', deviceId: 14 } },
-        '/api/readings': { sessions: [...saved.values()] },
+        '/api/readings': { sessions: [...saved.values(), ...previous] },
         '/api/sensors/latest': { telemetry: null },
         '/api/sensors/trend': { readings: [] }
       };
@@ -111,6 +118,21 @@ async function main() {
     await page.getByText('No live sensor recommendation is available.').waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Water quality summary' }).count(), 0);
     assert.equal(posts.length, 3);
+    await page.reload();
+    await page.getByRole('heading', { name: 'Water Quality Monitoring' }).waitFor();
+    await page.getByRole('link', { name: 'Session History' }).click();
+    await page.getByText('14 of 14 records shown', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Analysis', exact: true }).click();
+    await page.getByRole('heading', { name: 'Manual water analysis' }).waitFor();
+    historyUnavailable = true;
+    await field(/^pH$/).fill('7.2');
+    await review();
+    await button('Confirm and analyze').click();
+    await savedToast.waitFor();
+    await page.getByRole('link', { name: 'Session History' }).click();
+    await page.getByText(/Could not refresh session history/).waitFor();
+    await page.getByText('15 of 15 records shown', { exact: true }).waitFor();
+    await page.getByRole('row').filter({ hasText: previous.at(-1).timestamp }).waitFor();
     console.log('Passed manual test at mobile/desktop widths with validation alerts and focus, review, duplicate submission guard, lost-response alert and retry, missing/zero values, no-match ranking, sources, Filipino, and Monitoring separation.');
   } finally {
     await browser.close();

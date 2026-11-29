@@ -1,15 +1,16 @@
 import { activeSpecies } from '../data/fish';
 import type { FishSpecies, SessionRecord } from '../types';
 import { rankPartialFish } from './partialFish';
+import { chartValue } from './waterGuidelines';
 
 export function historyFishFit(row: SessionRecord, profiles: FishSpecies[]) {
   const ranked = rankPartialFish(
     profiles.filter(fish => activeSpecies.some(species => species.id === fish.id)),
     {
-      ph: row.ph,
-      temperature: row.temperature,
-      dissolvedOxygen: row.dissolvedOxygen,
-      turbidity: row.turbidityEstimated ? null : row.turbidity,
+      ph: chartValue('ph', row.ph),
+      temperature: chartValue('temperature', row.temperature),
+      dissolvedOxygen: chartValue('dissolvedOxygen', row.dissolvedOxygen),
+      turbidity: chartValue('turbidity', row.turbidity, row.turbidityEstimated),
       ammonia: row.ammonia
     }
   );

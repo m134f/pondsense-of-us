@@ -9,7 +9,7 @@ export function sessionOwner(session: OwnerSession): AppUser {
   return { id: String(session.user.id), fullName: session.user.fullName, phone: session.user.phone, role: session.user.role, createdAt: session.user.createdAt || '', mustChangePassword: session.user.mustChangePassword, fishpenAssignment: session.fishpenAssignment };
 }
 
-export function OwnerLogin({ onLogin }: { onLogin: (user: AppUser, message: string) => void; navigate: (path: string) => void }) {
+export function OwnerLogin({ onLogin }: { onLogin: (user: AppUser) => void; navigate: (path: string) => void }) {
   const [phone, setPhone] = useState(''); const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   return <main className="relative grid min-h-screen place-items-center bg-slate-800 bg-cover bg-center px-4 py-8" style={{ backgroundImage: 'url(/laguna-de-bay-enhanced.jpg)' }}>
@@ -30,7 +30,9 @@ export function OwnerLogin({ onLogin }: { onLogin: (user: AppUser, message: stri
       const verified = await apiJson<OwnerSession>('/api/session');
       setBusy(false); setPassword('');
       if (!verified.data || verified.data.user.role !== 'farmer') { setError('Unable to verify your owner session. Please try again.'); return; }
-      onLogin(sessionOwner(verified.data), 'Login successful.');
+      const owner = sessionOwner(verified.data);
+      onLogin(owner);
+      if (owner.fishpenAssignment && !owner.mustChangePassword) void showSuccessToast('Login successful.');
     }}>
       <label className="block text-sm font-semibold text-slate-800">Mobile number<input required type="tel" autoComplete="username" className="mt-2 min-h-12 w-full rounded-md border border-slate-300 bg-slate-50 p-3 text-base outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20" value={phone} onChange={e => setPhone(e.target.value)} placeholder="09XXXXXXXXX"/></label>
       <label className="block text-sm font-semibold text-slate-800">Password<input required type="password" autoComplete="current-password" className="mt-2 min-h-12 w-full rounded-md border border-slate-300 bg-slate-50 p-3 text-base outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20" value={password} onChange={e => setPassword(e.target.value)}/></label>

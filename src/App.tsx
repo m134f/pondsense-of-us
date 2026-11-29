@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { confirmAction, showErrorToast, showSuccessToast, showWarningToast } from './lib/actionAlerts';
 import { historyRecordDay, historyTimestamp, manilaDay, resolveHistoryRange, type HistoryPeriod } from './lib/historyDates';
+import { upsertRecentHistoryRecord } from './lib/historyRecords';
 import { sensorTurbidityValue, compareSensorSamples, sensorConnectionState } from './lib/sensorDisplay';
 import { estimateTurbidity, turbidityValidityLabel } from './lib/turbidityEstimate';
 import { classifyTurbidity, parseTurbidityThresholds, turbidityStatusLabel, type TurbidityAlertRule } from './lib/turbidityAlert';
@@ -47,7 +48,6 @@ import { rankPartialFish } from "./lib/partialFish";
 import { historyFishFit } from "./lib/historyFishFit";
 import { daysUntilHarvest, harvestStock, harvestReminderDue, harvestStage, recentMortality, csvCell } from "./lib/harvest";
 import { RecommendedActions, type WaterContext } from "./components/RecommendedActions";
-import { HarvestReview } from "./components/HarvestReview";
 import { FishpenSmsSettings, manualSmsPenKey } from "./components/FishpenSmsSettings";
 import { ManualWaterForm } from "./components/ManualWaterForm";
 import { ManualAssessment, ManualRecommendedActions } from "./components/ManualAssessment";
@@ -453,24 +453,30 @@ function overallStatus(params: { [K in keyof WaterParams]: number | null }): Ale
 }
 
 function historyStatus(row: SessionRecord) {
-  return measuredStatus(row.turbidityEstimated ? { ...row, turbidity: null } : row);
+  return measuredStatus({ ...row, turbidity: chartValue('turbidity', row.turbidity, row.turbidityEstimated) });
 }
 
 const farmerHistoryParameters = parameterMeta.filter(meta => meta.key !== "ammonia");
 
 function isPartialSession(row: SessionRecord) {
-  return (row.inputMode === 'manual' && row.ammonia == null) || farmerHistoryParameters.some(meta => row[meta.key] == null);
+  return (row.inputMode === 'manual' && row.ammonia == null) ||
+    farmerHistoryParameters.some(meta => meta.key === 'turbidity'
+      ? chartValue('turbidity', row.turbidity, row.turbidityEstimated) === null
+      : row[meta.key] == null);
 }
 
 function historyFishDisplay(row: SessionRecord, fishDb: FishSpecies[], lang: Lang) {
-  const fit = isPartialSession(row) && !row.bestFish && row.score == null ? historyFishFit(row, fishDb) : null;
+  if (row.bestFish || row.score != null) return { fish: row.bestFish || '--', score: row.score == null ? '--' : `${row.score}%`, note: null };
+  if (historyStatus(row) === 'critical') return { fish: lang === 'tl' ? 'Walang rekomendasyon' : 'No recommendation', score: '--', note: null };
+  const fit = historyFishFit(row, fishDb);
+  const match = isPartialSession(row) ? (lang === 'tl' ? 'Paunang tugma' : 'Preliminary match') : (lang === 'tl' ? 'Tugma sa mga sukat' : 'Measured match');
   if (fit) return {
-    fish: fit.hasMatch ? `${lang === 'tl' ? 'Paunang tugma' : 'Preliminary match'}: ${fit.fish}` :
+    fish: fit.hasMatch ? `${match}: ${fit.fish}` :
       (lang === 'tl' ? 'Walang natukoy na angkop na isda' : 'No suitable fish identified'),
     score: `${fit.fit} ${lang === 'tl' ? 'nasukat' : 'measured'}`,
     note: fit.hasMatch ? null : (lang === 'tl' ? `Pinakamalapit sa saklaw: ${fit.fish}; walang sukat na pasok.` : `Closest by range: ${fit.fish}; no measured value is in range.`)
   };
-  return { fish: row.bestFish || '--', score: row.score == null ? '--' : `${row.score}%`, note: null };
+  return { fish: '--', score: '--', note: null };
 }
 
 function levelClasses(level: AlertLevel) {
@@ -732,7 +738,7 @@ export default function App() {
       timestamp: historyTimestamp(new Date(sensorTelemetry.recordedAt)),
       recordedAt: sensorTelemetry.recordedAt,
       inputMode: "sensor",
-      turbidityEstimated: false,
+      turbidityEstimated: sensorTelemetry.turbidityEstimated === true,
       ph: sensorTelemetry.ph,
       temperature: sensorTelemetry.temperatureC,
       dissolvedOxygen: sensorTelemetry.dissolvedOxygen ?? null,
@@ -743,7 +749,7 @@ export default function App() {
     };
     setSessions(previous => {
       if (previous.some(item => item.id === record.id)) return previous;
-      const next = [record, ...previous].slice(0, 100);
+      const next = upsertRecentHistoryRecord(previous, record);
       storage.saveSessions(next, currentUser);
       return next;
     });
@@ -1005,17 +1011,18 @@ export default function App() {
 
   const exportCsv = (filtered: SessionRecord[]) => {
     const rows = [
-      ["Date/Time", "pH", "Temp", "DO", "Turbidity", "Best Fish / Preliminary Match", "Score / Measured Fit", "Measured Parameter Status", "Coverage"],
+      ["Date/Time", "pH", "Temp", "DO", "Turbidity", "Best Fish / Preliminary Match", "Score / Measured Fit", "Measured Parameter Status", "Coverage", "Turbidity quality"],
       ...filtered.map((row) => [
         row.timestamp,
         row.ph,
         row.temperature,
         row.dissolvedOxygen,
-        row.turbidity,
+        chartValue('turbidity', row.turbidity, row.turbidityEstimated),
         historyFishDisplay(row, fishDb, 'en').fish,
         historyFishDisplay(row, fishDb, 'en').score,
         historyStatus(row),
-        isPartialSession(row) ? 'Partial - measured parameters only' : 'Complete'
+        isPartialSession(row) ? 'Partial - measured parameters only' : 'Complete',
+        historyTurbidityQuality(row, 'en')
       ])
     ];
     const csv = rows.map(row => row.map(csvCell).join(',')).join('\n');
@@ -1039,7 +1046,7 @@ export default function App() {
         initialMode={path === "/register" ? "register" : "login"}
         text={text}
         navigate={navigate}
-        onLogin={(user, message) => {
+        onLogin={(user) => {
           setCurrentUser(user);
           setParams(defaultParams);
           setHasAnalyzed(false);
@@ -1047,7 +1054,7 @@ export default function App() {
           setSensorTrend([]);
           setSensorAnalysis(null);
           setSessions(storage.sessions(user));
-          setSms(message);
+          setSms("");
           navigate(user.role === "admin" ? "/admin/dashboard" : loginDestination);
           setLoginDestination("/dashboard");
         }}
@@ -1059,6 +1066,7 @@ export default function App() {
   const logout = async () => {
     const result = await apiJson("/api/logout", { method: "POST", body: "{}" });
     if (result.error && result.status !== 401) { setSms(logoutError); return; }
+    setSms("");
     storage.clearSessions(currentUser);
     storage.saveCurrentUser(null);
     setCurrentUser(null);
@@ -1074,7 +1082,7 @@ export default function App() {
   if (currentUser?.mustChangePassword) return <><OwnerPasswordChange lang={lang} onDone={() => window.location.assign('/dashboard')} onLogout={logout} />{sms === logoutError && <p role="alert" className="p-4 text-center">{logoutError}</p>}</>;
   if (currentUser && !currentUser.fishpenAssignment) return <main className="mx-auto max-w-lg space-y-4 p-6"><h1 className="text-xl font-bold">Fishpen assignment needed</h1><p>No fishpen is assigned to your account. Contact your administrator. / Ipa-assign muna sa administrator ang iyong fishpen.</p><button className="soft-button" onClick={() => window.location.reload()}>Check again</button><button className="soft-button" onClick={logout}>Logout</button>{sms === logoutError && <p role="alert">{logoutError}</p>}</main>;
 
-  if (!currentUser) return <OwnerLogin navigate={navigate} onLogin={(user, message) => { setCurrentUser(user); storage.saveCurrentUser(user); setSms(message); navigate('/dashboard'); }} />;
+  if (!currentUser) return <OwnerLogin navigate={navigate} onLogin={(user) => { setCurrentUser(user); storage.saveCurrentUser(user); setSms(""); navigate('/dashboard'); }} />;
   const farmerPath = ["/analysis", "/history", "/harvest", "/profile", "/profile/device-sms"].includes(path) ? path : "/dashboard";
 
   return (
@@ -1122,7 +1130,13 @@ export default function App() {
           best={best}
           currentStatus={currentStatus}
           hasAnalyzed={hasAnalyzed}
-          onManualSaved={record => { setSessions(previous => { const next = [record, ...previous.filter(item => item.id !== record.id)].slice(0, 10); storage.saveSessions(next, currentUser); return next; }); }}
+          onManualSaved={record => {
+            setSessions(previous => {
+              const next = upsertRecentHistoryRecord(previous, record);
+              storage.saveSessions(next, currentUser);
+              return next;
+            });
+          }}
           onSelectFish={setSelectedFishId}
           text={text}
           showManual={farmerPath === '/analysis'}
@@ -1143,14 +1157,14 @@ export default function App() {
         <AuthModal
           text={text}
           onClose={() => setAuthOpen(false)}
-          onLogin={(user, message) => {
+          onLogin={(user) => {
             setCurrentUser(user);
             setParams(defaultParams);
             setHasAnalyzed(false);
             setSensorTelemetry(null);
             setSensorTrend([]);
             setSensorAnalysis(null);
-            setSms(message);
+            setSms("");
           }}
         />
       )}
@@ -1536,6 +1550,8 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, rul
   const estimatedValidity = telemetry?.turbidityEstimated ? 'uncalibrated' : estimate.validity;
   const turbidityValidity = estimated ? estimatedValidity : values.turbidity === null ? 'invalid' : 'verified';
   const preview = classifyTurbidity(estimated ? fallback : values.turbidity, turbidityValidity, rule, 'preview');
+  const turbidityQuality = values.turbidity !== null ? 'Calibrated' : estimated && fallback !== null ? (tl ? 'Tantya' : 'Estimated') : null;
+  const qualityNote = turbidityQuality && (live ? turbidityQuality : `${turbidityQuality} · ${tl ? 'Lumang sukat' : 'Stale'}`);
   const Condition = tone === 'safe' ? Check : tone === 'neutral' ? Activity : AlertTriangle;
   return <section className="dashboard-monitor" aria-label={tl ? 'Kasalukuyang mga sukat' : 'Current measurements'}>
     <div className="dashboard-monitor-grid">
@@ -1550,11 +1566,12 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, rul
         const provisional = key === 'turbidity' && !status ? preview : null;
         return <article key={key} className="dashboard-metric" aria-label={info[lang]}>
           <h2 data-metric={key}><info.Icon size={19} aria-hidden="true" />{info[lang]}</h2>
-          <strong title={key === 'turbidity' && estimated && value != null ? `${turbidityValidityLabel(estimatedValidity, tl)} · ${live ? 'Live' : (tl ? 'Lumang sukat' : 'Stale')}` : undefined}>{value == null ? '—' : `${key === 'turbidity' && estimated ? '~' : ''}${value.toFixed(info.decimals)}`}{value != null && <small>{info.unit}</small>}</strong>
+          <strong title={key === 'turbidity' && estimatedValidity === 'extrapolated' && estimated && value != null ? turbidityValidityLabel(estimatedValidity, tl) : undefined}>{value == null ? '—' : `${key === 'turbidity' && estimated ? '~' : ''}${value.toFixed(info.decimals)}`}{value != null && <small>{info.unit}</small>}</strong>
           {status ? <span className={measurementBadge(status)}>{shortStatusText(status, lang)}</span>
             : provisional ? <span className={measurementBadge(provisional)}>{tl ? 'Paunang' : 'Provisional'}: {turbidityStatusLabel(provisional, tl)}</span>
-              : <span className="dashboard-metric-neutral">{key === 'turbidity' && turbidityValidity === 'invalid' ? turbidityValidityLabel('invalid', tl)
-                : value == null ? (tl ? 'Walang valid na sukat' : 'No valid reading') : key === 'turbidity' && estimated ? (tl ? 'Tantya' : 'Estimated') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
+              : (key !== 'turbidity' || !estimated || !qualityNote) && <span className="dashboard-metric-neutral">{key === 'turbidity' && turbidityValidity === 'invalid' ? turbidityValidityLabel('invalid', tl)
+                : value == null ? (tl ? 'Walang valid na sukat' : 'No valid reading') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
+          {key === 'turbidity' && qualityNote && <span className="dashboard-metric-neutral">{qualityNote}</span>}
         </article>;
       })}
     </div>
@@ -2248,12 +2265,27 @@ function DashboardTrends({
   );
 }
 
-function historyMeasurements(row: SessionRecord): [string, string | number | null][] {
+function historyTurbidityQuality(row: SessionRecord, lang: Lang) {
+  const tl = lang === 'tl';
+  const value = chartValue('turbidity', row.turbidity);
+  if (value === null) return row.inputMode === 'sensor' ? (tl ? 'Walang calibrated na NTU' : 'No calibrated NTU') : '';
+  if (row.turbidityEstimated) return tl ? 'Tantya' : 'Estimated';
+  if (row.inputMode === 'sensor' && row.id.startsWith('sensor-')) return 'Calibrated';
+  return '';
+}
+
+function historyTurbidityText(row: SessionRecord, lang: Lang) {
+  const value = chartValue('turbidity', row.turbidity);
+  const quality = historyTurbidityQuality(row, lang);
+  return value === null ? quality || '--' : `${row.turbidityEstimated ? '~' : ''}${value} NTU${quality ? ` · ${quality}` : ''}`;
+}
+
+function historyMeasurements(row: SessionRecord, lang: Lang): [string, string | number | null][] {
   return [
     ["pH", row.ph],
     ["Temperature", row.temperature == null ? "--" : `${row.temperature} °C`],
     ["DO", row.dissolvedOxygen == null ? "--" : `${row.dissolvedOxygen} mg/L`],
-    ["Turbidity", row.turbidity == null ? "--" : `${row.turbidityEstimated ? '~' : ''}${row.turbidity} NTU${row.turbidityEstimated ? ' (est.)' : ''}`],
+    ["Turbidity", historyTurbidityText(row, lang)],
     ["Ammonia", row.ammonia == null ? "--" : `${row.ammonia} mg/L`]
   ];
 }
@@ -2378,7 +2410,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
             {row.turbidityEstimated && row.turbidity !== null && <p className="text-sm text-amber-800">{lang === 'tl' ? 'Tantya lamang ang turbidity; hindi kasama sa status.' : 'Turbidity is an estimate; excluded from status.'}</p>}
             {isPartialSession(row) && <p className="mt-1 text-sm text-slate-600">{partialLabel}</p>}
             <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
-              {historyMeasurements(row).map(([label, value]) => <div key={label}><dt className="text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}
+              {historyMeasurements(row, lang).map(([label, value]) => <div key={label}><dt className="text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}
             </dl><p className="mt-3 border-t border-slate-100 pt-3 font-semibold">{historyFishDisplay(row, fishDb, lang).fish} · {historyFishDisplay(row, fishDb, lang).score}</p>
             {historyFishDisplay(row, fishDb, lang).note && <p className="mt-1 text-xs text-amber-800">{historyFishDisplay(row, fishDb, lang).note}</p>}
             <button className="soft-button mt-3" onClick={() => setRecord(row)}><Eye size={17} />{detailLabel}</button>
@@ -2409,7 +2441,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
                     <td className="px-4 py-3">{row.ph ?? '--'}</td>
                     <td className="px-4 py-3">{row.temperature ?? '--'}</td>
                     <td className="px-4 py-3">{row.dissolvedOxygen ?? '--'}</td>
-                    <td className="px-4 py-3">{row.turbidity == null ? '--' : row.turbidityEstimated ? `~${row.turbidity} (est.)` : row.turbidity}</td>
+                    <td className="px-4 py-3">{historyTurbidityText(row, lang)}</td>
                     <td className="px-4 py-3 font-bold">{fishDisplay.fish}{fishDisplay.note && <span className="mt-1 block text-xs font-normal text-amber-800">{fishDisplay.note}</span>}</td>
                     <td className="px-4 py-3 font-black text-teal-700">{fishDisplay.score}</td>
                     <td className="px-4 py-3">
@@ -2428,7 +2460,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
       {filteredSessions.length > 0 && <details className="farmer-history-trends"><summary>{tl ? 'Mga trend sa kalidad ng tubig' : 'Historical water quality charts'}</summary><DashboardTrends sessions={filteredSessions} text={text} lang={lang} /></details>}
       <dialog className="farmer-record-dialog" ref={detailDialog} onClose={() => setRecord(null)} aria-labelledby="water-record-title">
         {record && <><div className="flex items-start justify-between gap-3"><div><h2 id="water-record-title" className="text-xl font-bold">{lang === 'tl' ? 'Tala ng Pagsukat' : 'Measurement Record'}</h2><p>{record.timestamp}</p></div><form method="dialog"><button title={lang === 'tl' ? 'Isara' : 'Close'} aria-label={lang === 'tl' ? 'Isara' : 'Close'} className="farmer-icon-button" autoFocus><X size={20} /></button></form></div>
-          <dl className="my-4 grid grid-cols-2 gap-3">{historyMeasurements(record).map(([label, value]) => <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}</dl>
+          <dl className="my-4 grid grid-cols-2 gap-3">{historyMeasurements(record, lang).map(([label, value]) => <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}</dl>
           <div className="flex flex-wrap items-center gap-2">{sourceBadge(record)}<span className={measurementBadge(historyStatus(record))}>{statusText(historyStatus(record), lang)}</span></div>
           {isPartialSession(record) && <p className="mt-2 text-sm text-slate-600">{partialLabel}</p>}
           <p className="mt-3 font-semibold">{historyFishDisplay(record, fishDb, lang).fish} · {historyFishDisplay(record, fishDb, lang).score}</p><p className="text-sm text-slate-600">{historyFishDisplay(record, fishDb, lang).note}</p></>}
@@ -2438,7 +2470,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
 }
 
 
-function AuthPage({ navigate, onLogin }: { initialMode?: 'login' | 'register'; text: typeof ui.en; navigate: (path: string) => void; onLogin: (user: AppUser, message: string) => void }) {
+function AuthPage({ navigate, onLogin }: { initialMode?: 'login' | 'register'; text: typeof ui.en; navigate: (path: string) => void; onLogin: (user: AppUser) => void }) {
   return <OwnerLogin navigate={navigate} onLogin={onLogin} />;
 }
 
@@ -2721,7 +2753,7 @@ function HarvestPage({ currentUser, lang, fishDb, navigate, leaveGuard }: { curr
     speciesFilter={speciesFilter} setSpeciesFilter={setSpeciesFilter} dateFilter={dateFilter} setDateFilter={setDateFilter} />;
 }
 
-function AuthModal({ onClose, onLogin }: { text: typeof ui.en; onClose: () => void; onLogin: (user: AppUser, message: string) => void }) {
+function AuthModal({ onClose, onLogin }: { text: typeof ui.en; onClose: () => void; onLogin: (user: AppUser) => void }) {
   return <OwnerLogin navigate={() => onClose()} onLogin={onLogin} />;
 }
 
@@ -2830,11 +2862,9 @@ function AdminLoginPage({ navigate, enrolling }: { navigate: (path: string) => v
         {deviceFlow && <div className="space-y-3">
           <AdminDeviceEnrollment token={deviceFlow.token} bootstrap={deviceFlow.bootstrap} onDone={() => navigate('/admin/dashboard')} />
         </div>}
-        <div className="admin-actions">
-          {enrolling
-            ? <button className="soft-button" onClick={() => navigate('/admin/login')}>Back to admin login</button>
-            : <button className="soft-button" onClick={() => navigate('/login')}>Farmer Login</button>}
-        </div>
+        {enrolling && <div className="admin-actions">
+          <button className="soft-button" onClick={() => navigate('/admin/login')}>Back to admin login</button>
+        </div>}
       </div>
     </section>
   </div>;

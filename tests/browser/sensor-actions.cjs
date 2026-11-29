@@ -99,7 +99,7 @@ async function main() {
       await page.goto(url);
       await turbidity.getByText('~22.50 NTU', { exact: true }).waitFor();
       await turbidity.getByText('Provisional: Safe', { exact: true }).waitFor();
-      assert.deepEqual(await turbidity.locator(':scope > *').allTextContents(), ['Turbidity', '~22.50 NTU', 'Provisional: Safe']);
+      assert.deepEqual(await turbidity.locator(':scope > *').allTextContents(), ['Turbidity', '~22.50 NTU', 'Provisional: Safe', 'Estimated']);
       assert.equal(await turbidity.getByText(/^(Safe|Warning|Critical)$/).count(), 0);
       assert.equal(await comparison.getByRole('heading', { level: 3 }).count(), 0);
       await analyze.focus();
@@ -122,7 +122,8 @@ async function main() {
     await page.goto(url);
     await turbidity.getByText('~61.79 NTU', { exact: true }).waitFor();
     await turbidity.getByText('Provisional: Warning', { exact: true }).waitFor();
-    assert.equal(await turbidity.locator('strong').getAttribute('title'), 'Extrapolated · Live');
+    assert.equal(await turbidity.locator('strong').getAttribute('title'), 'Extrapolated');
+    await turbidity.getByText('Estimated', { exact: true }).waitFor();
     scenario = 'estimate-critical';
     await page.goto(url);
     await turbidity.getByText('Provisional: Critical', { exact: true }).waitFor();
@@ -138,6 +139,8 @@ async function main() {
     scenario = 'calibrated-safe';
     await page.goto(url);
     await turbidity.getByText('50.00 NTU', { exact: true }).waitFor();
+    await turbidity.getByText('Calibrated', { exact: true }).waitFor();
+    assert.equal(await turbidity.getByText('Estimated', { exact: true }).count(), 0);
     await turbidity.getByText('Provisional: Warning', { exact: true }).waitFor();
     scenario = 'calibrated-warning';
     await page.goto(url);
@@ -153,7 +156,7 @@ async function main() {
       assert.equal(await section.getByRole('article').count(), 0);
       if (scenario === 'stale') {
         await turbidity.getByText('Provisional: Warning', { exact: true }).waitFor();
-        assert.equal(await turbidity.locator('strong').getAttribute('title'), 'Extrapolated · Stale');
+        await turbidity.getByText('Estimated · Stale', { exact: true }).waitFor();
         await comparison.getByText('Waiting for fresh sensor readings.').waitFor();
         assert.equal(await analyze.isEnabled(), false);
       } else assert.equal(await turbidity.getByText(/^Provisional:/).count(), 0);

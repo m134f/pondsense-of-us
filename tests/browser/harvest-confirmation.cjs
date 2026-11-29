@@ -106,6 +106,9 @@ async function main() {
     assert.equal(await button('Measure Fish').count(), 0);
     await openGroup();
     assert.equal(await button('Measure Fish').count(), 0);
+    assert.equal(await page.getByText('Review plan, water and observations', { exact: true }).count(), 0);
+    assert.equal(await page.getByText('Fishpen observation', { exact: true }).count(), 0);
+    assert.equal(await button('Save measurement').count(), 0);
     await button('Edit fish group').click();
     await page.getByLabel('Number of fish stocked').fill('100');
     await button('Save Fish Group').click();
