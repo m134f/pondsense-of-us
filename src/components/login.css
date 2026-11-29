@@ -1,0 +1,101 @@
+.login-screen {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 20px 16px;
+  background: #345158;
+}
+
+.login-screen::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(#10282344, #10282370), url("/laguna-de-bay-enhanced.jpg") center / cover no-repeat;
+  pointer-events: none;
+  animation: login-lake-settle 3400ms ease-out both;
+}
+
+.login-card {
+  width: min(100%, 28rem);
+  background: #fff;
+  color: #132730;
+  border: 1px solid #ffffff90;
+  border-radius: 8px;
+  box-shadow: 0 12px 36px #10282330;
+  overflow: hidden;
+  animation: login-card-enter 320ms ease-out both;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 22px 20px;
+  background: #0f6f65;
+  color: #fff;
+}
+
+.login-brand img { flex: none; object-fit: contain; background: #fff; border-radius: 6px; }
+.login-brand > div { min-width: 0; }
+.login-brand h1 { font-size: 1.5rem; font-weight: 750; line-height: 1.2; overflow-wrap: anywhere; }
+.login-brand p { color: #e1f3ee; font-size: .875rem; line-height: 1.45; }
+.login-brand p + h1, .login-brand h1 + p { margin-top: 3px; }
+
+.login-body { padding: 22px 20px; }
+.login-intro { margin-bottom: 19px; }
+.login-intro h2 { font-size: 1.25rem; font-weight: 750; }
+.login-intro p { margin-top: 5px; color: #435a64; }
+.login-form { display: grid; gap: 16px; }
+.login-form label { display: grid; gap: 6px; font-size: .875rem; font-weight: 650; }
+.login-body :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 9px 12px;
+  border: 1px solid #b9ccd4;
+  border-radius: 6px;
+  background: #f8fafb;
+  color: #132730;
+  font-size: 1rem;
+  font-weight: 400;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.login-body :is(input, select):focus { border-color: #0e776b; background: #fff; }
+.login-body :is(input, select, button):focus-visible { outline: 2px solid #0e776b; outline-offset: 2px; }
+.login-body :is(.primary-button, .soft-button) { border-radius: 6px; min-height: 44px; text-align: center; }
+.login-body .primary-button { width: 100%; min-height: 48px; background: #0f6f65; font-size: 1rem; }
+.login-body .primary-button:hover:not(:disabled) { background: #0a5d54; }
+.login-body button:disabled { opacity: .65; cursor: not-allowed; }
+.login-alternate, .login-body > [role="alert"] { margin-top: 16px; }
+.login-help { margin-top: 20px; padding-top: 16px; border-top: 1px solid #e0e9ec; color: #435a64; font-size: .875rem; }
+
+@media (min-width: 640px) {
+  .login-screen { padding-block: 32px; }
+  .login-card { min-height: 35rem; }
+  .login-brand, .login-body { padding: 28px 32px; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .login-body .primary-button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 10px #0f6f6525; }
+}
+
+@keyframes login-lake-settle {
+  from { transform: scale(1.035); }
+  to { transform: scale(1); }
+}
+
+@keyframes login-card-enter {
+  from { opacity: .8; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-screen::before, .login-card { animation: none; }
+  .login-body :is(input, select, button) { transition: none; }
+  .login-body .primary-button:hover:not(:disabled) { transform: none; }
+}

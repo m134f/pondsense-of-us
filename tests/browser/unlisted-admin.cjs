@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const config = require('../../vercel.json');
 const { chromium } = require(process.env.PONDSENSE_PLAYWRIGHT || 'playwright');
 
@@ -55,6 +57,39 @@ async function check(channel, viewport, mobile = false) {
     });
     const go = path => page.goto(base + path);
     const adminLogin = page.getByRole('heading', { name: 'Admin Login' });
+    const layout = async () => {
+      const card = page.locator('.login-card');
+      await card.waitFor();
+      const dimensions = await card.evaluate(element => {
+        const screen = element.closest('.login-screen');
+        const box = element.getBoundingClientRect();
+        const input = element.querySelector('.login-form input');
+        const button = element.querySelector('.login-form .primary-button');
+        return {
+          width: box.width, height: box.height, left: box.left, right: box.right,
+          inputHeight: input.getBoundingClientRect().height, buttonHeight: button.getBoundingClientRect().height,
+          scrollWidth: document.documentElement.scrollWidth, viewportWidth: innerWidth,
+          photo: getComputedStyle(screen, '::before').backgroundImage,
+          motion: getComputedStyle(screen, '::before').animationName,
+          cardMotion: getComputedStyle(element).animationName
+        };
+      });
+      assert.ok(dimensions.left >= 0 && dimensions.right <= dimensions.viewportWidth + 1);
+      assert.ok(dimensions.scrollWidth <= dimensions.viewportWidth + 1);
+      assert.equal(dimensions.inputHeight, 48);
+      assert.equal(dimensions.buttonHeight, 48);
+      assert.match(dimensions.photo, /laguna-de-bay-enhanced\.jpg/);
+      assert.equal(dimensions.motion, 'login-lake-settle');
+      assert.equal(dimensions.cardMotion, 'login-card-enter');
+      return dimensions;
+    };
+    const screenshot = async (role) => {
+      if (process.env.PONDSENSE_LOGIN_SCREENSHOTS && channel === 'msedge') {
+        const folder = process.env.PONDSENSE_LOGIN_SCREENSHOTS;
+        fs.mkdirSync(folder, { recursive: true });
+        await page.screenshot({ path: path.join(folder, `${role}-${viewport.width}.png`), fullPage: true, animations: 'disabled' });
+      }
+    };
     const noIndex = page.locator('head meta[name="robots"]');
     const noAdminOnFarmer = async () => {
       assert.equal(await noIndex.count(), 0);
@@ -71,8 +106,18 @@ async function check(channel, viewport, mobile = false) {
     assert.equal(await page.getByRole('button', { name: 'Farmer Login' }).count(), 0);
     await noIndex.waitFor({ state: 'attached' });
     assert.equal(await noIndex.getAttribute('content'), robots);
-    const card = await page.locator('.admin-access-card').boundingBox();
-    assert.ok(card && card.x >= 0 && card.x + card.width <= viewport.width + 1);
+    const adminLayout = await layout();
+    assert.ok(await page.evaluate(async () => {
+      const photo = new Image();
+      photo.src = '/laguna-de-bay-enhanced.jpg';
+      await photo.decode();
+      return photo.naturalWidth > 0;
+    }));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await page.locator('.login-screen').evaluate(element => getComputedStyle(element, '::before').animationName), 'none');
+    assert.equal(await page.locator('.login-card').evaluate(element => getComputedStyle(element).animationName), 'none');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await screenshot('admin');
     await fillAdminLogin();
     await page.getByRole('button', { name: 'Login to Admin' }).click();
     await page.getByRole('alert').filter({ hasText: 'Use an enrolled passkey' }).waitFor();
@@ -96,6 +141,10 @@ async function check(channel, viewport, mobile = false) {
     assert.equal(await page.getByRole('button', { name: 'Farmer Login' }).count(), 0);
     await go('/login');
     await page.getByRole('heading', { name: 'Login', exact: true }).waitFor();
+    const farmerLayout = await layout();
+    assert.equal(farmerLayout.width, adminLayout.width);
+    if (viewport.width >= 640) assert.equal(farmerLayout.height, adminLayout.height);
+    await screenshot('farmer');
     await noAdminOnFarmer();
     await page.goBack();
     await adminLogin.waitFor();

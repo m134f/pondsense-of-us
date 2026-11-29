@@ -8,6 +8,7 @@ import { classifyTurbidity, parseTurbidityThresholds, turbidityStatusLabel, type
 import { SessionLoading } from './components/SessionLoading';
 import { apiErrorMessage } from './lib/apiError';
 import { OwnerLogin, OwnerPasswordChange, OwnerPasswordForm, sessionOwner, type OwnerSession } from './components/OwnerAuthentication';
+import { LoginFrame } from './components/LoginFrame';
 import { AdminDeviceEnrollment, verifyAdminDevice } from './components/AdminDeviceSecurity';
 import { AdminWorkspace, isAdminSection, type AdminAccount as AdminUser } from './components/AdminWorkspace';
 import { farmerBrand } from './lib/farmerBrand';
@@ -2848,24 +2849,19 @@ function AdminLoginPage({ navigate, enrolling }: { navigate: (path: string) => v
     }
   };
 
-  return <div className="admin-access-screen">
-    <section className="admin-access-card">
-      <header><img src={farmerBrand.logo} alt="" width="40" height="40" /><div><p>{farmerBrand.name}</p><h1>{enrolling ? 'Set up an admin passkey' : 'Admin Login'}</h1></div></header>
-      <div className="admin-access-body">
-        {!deviceFlow && <form onSubmit={event => { event.preventDefault(); void login(); }}>
+  return <LoginFrame title={enrolling ? 'Set up an admin passkey' : 'Admin Login'} eyebrow={farmerBrand.name}>
+        {!deviceFlow && <form className="login-form" onSubmit={event => { event.preventDefault(); void login(); }}>
           <label>Username or email<input required autoComplete="username" value={identifier} onChange={event => setIdentifier(event.target.value)} /></label>
           <label>Admin password<input required type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
           <label>Admin PIN<input required type="password" autoComplete="off" value={pin} onChange={event => setPin(event.target.value)} /></label>
-          <button className="primary-button w-full" disabled={submitting}>{submitting ? 'Verifying...' : enrolling ? 'Continue to passkey setup' : 'Login to Admin'}</button>
+          <button className="primary-button" disabled={submitting}>{submitting ? 'Verifying...' : enrolling ? 'Continue to passkey setup' : 'Login to Admin'}</button>
         </form>}
         {error && <p role="alert" className="admin-notice" data-tone="warning">{error}</p>}
         {deviceFlow && <div className="space-y-3">
           <AdminDeviceEnrollment token={deviceFlow.token} bootstrap={deviceFlow.bootstrap} onDone={() => navigate('/admin/dashboard')} />
         </div>}
-        {enrolling && <div className="admin-actions">
+        {enrolling && <div className="login-alternate">
           <button className="soft-button" onClick={() => navigate('/admin/login')}>Back to admin login</button>
         </div>}
-      </div>
-    </section>
-  </div>;
+  </LoginFrame>;
 }
