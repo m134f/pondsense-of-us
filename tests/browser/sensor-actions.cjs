@@ -97,8 +97,9 @@ async function main() {
       await page.setViewportSize({ width, height: 920 });
       scenario = 'fish-comparison';
       await page.goto(url);
-      await turbidity.getByText('2.500 V', { exact: true }).waitFor();
-      assert.deepEqual(await turbidity.locator(':scope > *').allTextContents(), ['Turbidity', '2.500 V', 'Not assessed']);
+      await turbidity.getByText('~22.50 NTU', { exact: true }).waitFor();
+      await turbidity.getByText('Reference: Safe', { exact: true }).waitFor();
+      await turbidity.getByText('ESP32 reference · Live', { exact: true }).waitFor();
       assert.equal(await turbidity.getByText(/^(Safe|Warning|Critical)$/).count(), 0);
       assert.equal(await comparison.getByRole('heading', { level: 3 }).count(), 0);
       await analyze.focus();
@@ -115,21 +116,22 @@ async function main() {
     await translated.getByRole('button', { name: 'Suriin', exact: true }).waitFor();
     await translated.getByText(/Tabla ang nanguna/).waitFor();
     await page.getByRole('article', { name: 'Labo ng Tubig', exact: true })
-      .getByText('Hindi tinatasa', { exact: true }).waitFor();
+      .getByText('Sanggunian: Ligtas', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'English', exact: true }).click();
     scenario = 'extrapolated';
     await page.goto(url);
-    await turbidity.getByText('1.602 V', { exact: true }).waitFor();
-    assert.doesNotMatch(await turbidity.innerText(), /NTU|estimated|provisional/i);
+    await turbidity.getByText('~61.79 NTU', { exact: true }).waitFor();
+    await turbidity.getByText('Reference: Warning', { exact: true }).waitFor();
+    assert.doesNotMatch(await turbidity.innerText(), /estimated|calibrated|provisional/i);
     scenario = 'estimate-critical';
     await page.goto(url);
-    await turbidity.getByText('0.500 V', { exact: true }).waitFor();
-    assert.doesNotMatch(await turbidity.innerText(), /NTU|estimated|critical/i);
+    await turbidity.getByText('~110.00 NTU', { exact: true }).waitFor();
+    await turbidity.getByText('Reference: Critical', { exact: true }).waitFor();
     assert.equal(await section.getByRole('article', { name: 'Turbidity' }).count(), 0);
     scenario = 'custom-rule';
     await page.goto(url);
-    await turbidity.getByText('2.500 V', { exact: true }).waitFor();
-    assert.equal(await turbidity.getByText(/^Provisional:/).count(), 0);
+    await turbidity.getByText('~22.50 NTU', { exact: true }).waitFor();
+    await turbidity.getByText('Reference: Warning', { exact: true }).waitFor();
     scenario = 'invalid-turbidity';
     await page.goto(url);
     await turbidity.getByText('3.300 V', { exact: true }).waitFor();
@@ -138,7 +140,7 @@ async function main() {
     scenario = 'calibrated-safe';
     await page.goto(url);
     await turbidity.getByText('50.00 NTU', { exact: true }).waitFor();
-    await turbidity.getByText('Calibrated', { exact: true }).waitFor();
+    await turbidity.getByText('Calibrated · Live', { exact: true }).waitFor();
     assert.equal(await turbidity.getByText('Estimated', { exact: true }).count(), 0);
     await turbidity.getByText('Provisional: Warning', { exact: true }).waitFor();
     scenario = 'calibrated-warning';
@@ -154,8 +156,10 @@ async function main() {
       await section.getByText('No live sensor recommendation is available.').waitFor();
       assert.equal(await section.getByRole('article').count(), 0);
       if (scenario === 'stale') {
-        await turbidity.getByText('1.602 V', { exact: true }).waitFor();
+        await turbidity.getByText('~61.79 NTU', { exact: true }).waitFor();
+        await turbidity.getByText('ESP32 reference · Stale', { exact: true }).waitFor();
         await turbidity.getByText('Not assessed', { exact: true }).waitFor();
+        assert.equal(await turbidity.getByText(/^Reference:/).count(), 0);
         await comparison.getByText('Waiting for fresh sensor readings.').waitFor();
         assert.equal(await analyze.isEnabled(), false);
       } else assert.equal(await turbidity.getByText(/^Provisional:/).count(), 0);

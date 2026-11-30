@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { turbidityOutput } from './turbidityOutput';
+import { serialReferenceNtu, turbidityOutput } from './turbidityOutput';
+
+test('dashboard reference matches the ESP32 serial reading and rounding', () => {
+  for (const [volts, ntu] of [[0.5, 110], [1.089, 84.23], [1.101, 83.71], [1.628, 60.65], [1.698, 57.59], [2.5, 22.5]]) {
+    assert.equal(serialReferenceNtu(volts), ntu);
+  }
+  for (const voltage of [undefined, null, NaN, Infinity, -0.01, 3.3, 3.31]) {
+    assert.equal(serialReferenceNtu(voltage), null);
+  }
+});
 
 test('only verified NTU is shown as NTU, including zero', () => {
   assert.equal(turbidityOutput(0, 1.628, 2000), '0 NTU');

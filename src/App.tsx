@@ -3,7 +3,7 @@ import { confirmAction, showErrorToast, showSuccessToast, showWarningToast } fro
 import { historyRecordDay, historyTimestamp, manilaDay, resolveHistoryRange, type HistoryPeriod } from './lib/historyDates';
 import { upsertRecentHistoryRecord } from './lib/historyRecords';
 import { sensorTurbidityValue, compareSensorSamples, sensorConnectionState } from './lib/sensorDisplay';
-import { turbidityOutput } from './lib/turbidityOutput';
+import { serialReferenceNtu, turbidityOutput } from './lib/turbidityOutput';
 import { classifyTurbidity, parseTurbidityThresholds, turbidityStatusLabel, type TurbidityAlertRule } from './lib/turbidityAlert';
 import { SessionLoading } from './components/SessionLoading';
 import { apiErrorMessage } from './lib/apiError';
@@ -1530,6 +1530,9 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, rul
       : telemetry ? (online ? 'Online' : 'Offline') : (tl ? 'Wala pang upload' : 'No upload yet');
   const sampleTime = telemetry ? Date.parse(telemetry.sampledAt ?? telemetry.recordedAt) : NaN;
   const preview = live ? classifyTurbidity(values.turbidity, 'verified', rule, 'preview') : null;
+  const referenceNtu = values.turbidity === null ? serialReferenceNtu(telemetry?.voltage) : null;
+  const referenceStatus = live ? classifyTurbidity(referenceNtu, 'uncalibrated', rule, 'preview') : null;
+  const freshness = live ? 'Live' : tl ? 'Lumang sukat' : 'Stale';
   const Condition = tone === 'safe' ? Check : tone === 'neutral' ? Activity : AlertTriangle;
   return <section className="dashboard-monitor" aria-label={tl ? 'Kasalukuyang mga sukat' : 'Current measurements'}>
     <div className="dashboard-monitor-grid">
@@ -1540,18 +1543,22 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, rul
       {suitabilityParameters.map(key => {
         const info = monitorLabels[key];
         const value = values[key];
-        const output = key === 'turbidity' ? turbidityOutput(null, telemetry?.voltage, telemetry?.rawValue) : '\u2014';
+        const isTurbidity = key === 'turbidity';
+        const reference = isTurbidity ? referenceNtu : null;
+        const output = value !== null ? value.toFixed(info.decimals) : reference !== null ? `~${reference.toFixed(info.decimals)}`
+          : isTurbidity ? turbidityOutput(null, telemetry?.voltage, telemetry?.rawValue) : '\u2014';
         const status = live ? statuses[key] : null;
-        const provisional = key === 'turbidity' && !status ? preview : null;
+        const displayPreview = isTurbidity && !status ? (reference !== null ? referenceStatus : preview) : null;
+        const previewLabel = reference !== null ? (tl ? 'Sanggunian' : 'Reference') : (tl ? 'Paunang' : 'Provisional');
         return <article key={key} className="dashboard-metric" aria-label={info[lang]}>
           <h2 data-metric={key}><info.Icon size={19} aria-hidden="true" />{info[lang]}</h2>
-          <strong>{value == null ? output : value.toFixed(info.decimals)}{value != null && <small>{info.unit}</small>}</strong>
+          <strong>{output}{(value !== null || reference !== null) && <small>{info.unit}</small>}</strong>
           {status ? <span className={measurementBadge(status)}>{shortStatusText(status, lang)}</span>
-            : provisional ? <span className={measurementBadge(provisional)}>{tl ? 'Paunang' : 'Provisional'}: {turbidityStatusLabel(provisional, tl)}</span>
-              : <span className="dashboard-metric-neutral">{value == null && output === '\u2014'
+            : displayPreview ? <span className={measurementBadge(displayPreview)}>{previewLabel}: {turbidityStatusLabel(displayPreview, tl)}</span>
+              : <span className="dashboard-metric-neutral">{output === '\u2014'
                 ? (tl ? 'Walang valid na sukat' : 'No valid reading') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
-          {key === 'turbidity' && value !== null && <span className="dashboard-metric-neutral">
-            {live ? 'Calibrated' : tl ? 'Calibrated · Lumang sukat' : 'Calibrated · Stale'}
+          {isTurbidity && (value !== null || reference !== null) && <span className="dashboard-metric-neutral">
+            {value !== null ? 'Calibrated' : tl ? 'Sanggunian ng ESP32' : 'ESP32 reference'} · {freshness}
           </span>}
         </article>;
       })}
@@ -1559,7 +1566,7 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, rul
     <div className="dashboard-device-line">
       <span><Radio size={15} aria-hidden="true" />{telemetry ? `${telemetry.deviceName} · ${deviceLabel}` : deviceLabel}</span>
       {telemetry && <span>{telemetry.sampledAt === null ? (tl ? 'Hindi alam ang oras ng sukat' : 'Sample time unknown')
-        : Number.isFinite(sampleTime) ? `${new Date(sampleTime).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} (PHT) · ${live ? 'Live' : (tl ? 'Lumang sukat' : 'Stale')}` : ''}</span>}
+        : Number.isFinite(sampleTime) ? `${new Date(sampleTime).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} (PHT) · ${freshness}` : ''}</span>}
       {tone === 'neutral' ? <button type="button" className="soft-button" onClick={onManual}>{tl ? 'Manu-manong pagsusuri' : 'Open manual test'}</button>
         : <a href="#farmer-recommended-actions">{tl ? 'Mga rekomendasyon' : 'View sensor recommendations'}</a>}
     </div>

@@ -1,5 +1,12 @@
 import { chartValue } from './waterGuidelines';
 
+export function serialReferenceNtu(voltage: number | null | undefined): number | null {
+  if (typeof voltage !== 'number' || !Number.isFinite(voltage) || voltage < 0 || voltage > 3.3) return null;
+  // Match the ESP32 serial reference curve and its rounding from whole millivolts.
+  const scaled = 105500 - 35 * Math.round(voltage * 1000);
+  return scaled < 0 ? null : Math.floor((scaled + 4) / 8) / 100;
+}
+
 export function turbidityOutput(ntu: number | null | undefined, voltage: number | null | undefined, raw: number | null | undefined, estimated = false) {
   const saved = chartValue('turbidity', ntu, estimated);
   if (saved !== null) return `${saved} NTU`;

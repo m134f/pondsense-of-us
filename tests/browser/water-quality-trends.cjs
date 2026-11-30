@@ -101,7 +101,11 @@ async function main() {
     assert.ok(await noOverflow());
     fixture = 'partial';
     await go();
-    await page.getByRole('article', { name: 'Turbidity' }).getByText('0.500 V', { exact: true }).waitFor();
+    const partialTurbidity = page.getByRole('article', { name: 'Turbidity' });
+    await text(partialTurbidity, '~110.00 NTU');
+    await text(partialTurbidity, 'Reference: Critical');
+    await text(partialTurbidity, 'ESP32 reference · Live');
+    assert.notEqual(await page.locator('.dashboard-condition').getAttribute('data-tone'), 'critical');
     await analyze.click();
     await text(fish, 'Preliminary match');
     await fish.getByText(/Missing: Dissolved Oxygen, Turbidity/).waitFor();
@@ -111,7 +115,7 @@ async function main() {
     fixture = 'full';
     await go();
     const turbidity = page.getByRole('article', { name: 'Turbidity' });
-    await text(turbidity, 'Calibrated');
+    await text(turbidity, 'Calibrated · Live');
     assert.equal(await turbidity.getByText(/Estimated/).count(), 0);
     await analyze.click();
     await text(fish, 'Tied best match');
@@ -137,13 +141,13 @@ async function main() {
       await phone.goto(new URL('/dashboard', base).href);
       const mobileTrend = phone.getByRole('region', { name: 'Water Quality Trends' });
       const mobileTurbidity = phone.getByRole('article', { name: 'Turbidity' });
-      await mobileTurbidity.getByText('1.628 V', { exact: true }).waitFor().catch(async error => {
+      await mobileTurbidity.getByText('~60.65 NTU', { exact: true }).waitFor().catch(async error => {
         const visible = await phone.locator('body').innerText();
         throw new Error(`Mobile ${width}px: ${error.message}\nPage errors: ${errors.join('; ')}\n${visible.slice(0, 300)}`);
       });
-      await mobileTurbidity.getByText('Not assessed', { exact: true }).waitFor();
-      assert.doesNotMatch(await mobileTurbidity.innerText(), /estimated|ntu|provisional/i);
-      assert.equal(await mobileTurbidity.getByText('Calibrated', { exact: true }).count(), 0);
+      await mobileTurbidity.getByText(/ESP32 reference · (Live|Stale)/).waitFor();
+      if (observed) await text(mobileTurbidity, 'Reference: Warning');
+      assert.doesNotMatch(await mobileTurbidity.innerText(), /estimated|calibrated|provisional/i);
       assert.equal(await mobileTrend.getByText(/No calibrated/).count(), 0);
       const svg = mobileTrend.locator('svg.recharts-surface[tabindex="0"]');
       await svg.scrollIntoViewIfNeeded();
