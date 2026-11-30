@@ -1,5 +1,5 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
-import { BarChart3, CalendarDays, Clock3, Ellipsis, History, House, LogOut, Radio, UserRound, X } from 'lucide-react';
+import { BarChart3, CalendarDays, Clock3, History, House, LogOut, Menu, Radio, UserRound, X } from 'lucide-react';
 import { farmerBrand } from '../lib/farmerBrand';
 
 type Props = {
@@ -22,14 +22,14 @@ export function FarmerLanguage({ lang, setLang }: Pick<Props, 'lang' | 'setLang'
 
 export function FarmerNavigation({ path, lang, name, fishpen, clockText, navigate, setLang, onLogout }: Props) {
   const tl = lang === 'tl';
-  const more = useRef<HTMLDialogElement>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const mobile = window.matchMedia('(max-width: 900px)');
-    const closeOnDesktop = () => { if (!mobile.matches) more.current?.close(); };
+    const closeOnDesktop = () => { if (!mobile.matches) drawer.current?.close(); };
     mobile.addEventListener('change', closeOnDesktop);
     return () => mobile.removeEventListener('change', closeOnDesktop);
   }, []);
-  useEffect(() => { more.current?.close(); }, [path]);
+  useEffect(() => { drawer.current?.close(); }, [path]);
 
   const links = [
     { href: '/dashboard', label: tl ? 'Tahanan' : 'Home', Icon: House },
@@ -41,7 +41,7 @@ export function FarmerNavigation({ path, lang, name, fishpen, clockText, navigat
   const follow = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    more.current?.close();
+    drawer.current?.close();
     if (path !== href) navigate(href);
   };
   const navLink = ({ href, label, Icon }: typeof links[number]) => <a key={href} href={href} aria-current={path === href || (href === '/profile' && path === '/profile/device-sms') ? 'page' : undefined} onClick={e => follow(e, href)}>
@@ -50,32 +50,38 @@ export function FarmerNavigation({ path, lang, name, fishpen, clockText, navigat
   const brand = <a className="farmer-brand" href="/dashboard" onClick={e => follow(e, '/dashboard')}>
     <img src={farmerBrand.logo} alt="" width="32" height="32" /><span>{farmerBrand.name}</span>
   </a>;
-  const moreLabel = tl ? 'Iba pa' : 'More';
+  const menuLabel = tl ? 'Menu ng may-ari' : 'Farmer navigation';
   const logoutLabel = tl ? 'Mag-logout' : 'Logout';
   return <>
     <aside className="farmer-nav">
       <div className="farmer-brand-bar">{brand}</div>
-      <nav className="farmer-nav-links" aria-label={tl ? 'Menu ng may-ari' : 'Farmer navigation'}>
+      <nav className="farmer-nav-links" aria-label={menuLabel}>
         <p className="farmer-nav-caption">{tl ? 'Para sa May-ari' : 'Farmer Workspace'}</p>
         {links.map(navLink)}
       </nav>
       <div className="farmer-nav-footer"><button type="button" onClick={onLogout}><LogOut size={18} aria-hidden="true" />{logoutLabel}</button></div>
     </aside>
     <header className="farmer-topbar">
-      <div className="farmer-topbar-brand">{brand}</div>
-      <span className="farmer-topbar-pen"><Radio size={17} aria-hidden="true" />{fishpen}</span>
+      <div className="farmer-topbar-brand">
+        <button type="button" className="farmer-icon-button farmer-menu-toggle" aria-label={tl ? 'Buksan ang menu' : 'Open menu'} aria-haspopup="dialog" aria-controls="farmer-drawer"
+          onClick={() => { if (!drawer.current?.open) drawer.current?.showModal(); }}><Menu size={21} aria-hidden="true" /></button>
+        {brand}
+      </div>
+      <span className="farmer-topbar-pen"><Radio size={16} aria-hidden="true" /><span>{fishpen}</span></span>
       <div className="farmer-topbar-account"><span className="farmer-topbar-clock"><Clock3 size={16} aria-hidden="true" />{clockText}</span><FarmerLanguage lang={lang} setLang={setLang} /><a href="/profile" onClick={e => follow(e, '/profile')} aria-label={`${links[4].label}: ${name}`}><UserRound size={17} aria-hidden="true" /><span>{name}</span></a></div>
     </header>
-    <nav className="farmer-bottom-nav" aria-label={tl ? 'Menu sa telepono' : 'Mobile navigation'}>
-      {[links[0], links[1], links[3]].map(navLink)}
-      <button type="button" data-active={path === '/history' || path.startsWith('/profile')} aria-haspopup="dialog" aria-controls="farmer-more" onClick={() => more.current?.showModal()}><Ellipsis size={20} aria-hidden="true" />{moreLabel}</button>
-    </nav>
-    <dialog id="farmer-more" className="farmer-more" ref={more} aria-labelledby="farmer-more-title" onClick={e => { if (e.target === e.currentTarget) more.current?.close(); }}>
-      <div className="farmer-more-content">
-        <div className="flex items-center justify-between gap-3"><h2 id="farmer-more-title" className="text-xl font-bold">{moreLabel}</h2><form method="dialog"><button className="farmer-icon-button" aria-label={tl ? 'Isara' : 'Close'} autoFocus><X size={21} aria-hidden="true" /></button></form></div>
-        <div className="farmer-more-links">{[links[2], links[4], { href: '/profile/device-sms', label: tl ? 'Device at SMS' : 'Device & SMS Settings', Icon: Radio }].map(navLink)}</div>
-        <div className="farmer-more-language"><h3 className="mb-2 text-sm font-semibold">{tl ? 'Wika' : 'Language'}</h3><FarmerLanguage lang={lang} setLang={setLang} /></div>
-        <button type="button" className="soft-button" onClick={() => { more.current?.close(); onLogout(); }}><LogOut size={17} aria-hidden="true" />{logoutLabel}</button>
+    <dialog id="farmer-drawer" className="farmer-drawer" ref={drawer} aria-label={menuLabel} onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
+      <div className="farmer-drawer-content">
+        <div className="farmer-drawer-header farmer-brand-bar">
+          {brand}
+          <form method="dialog"><button className="farmer-icon-button" aria-label={tl ? 'Isara' : 'Close'} autoFocus><X size={21} aria-hidden="true" /></button></form>
+        </div>
+        <nav className="farmer-nav-links" aria-label={menuLabel}>
+          <p className="farmer-nav-caption">{tl ? 'Para sa May-ari' : 'Farmer Workspace'}</p>
+          {[...links, { href: '/profile/device-sms', label: tl ? 'Device at SMS' : 'Device & SMS Settings', Icon: Radio }].map(navLink)}
+        </nav>
+        <div className="farmer-drawer-language"><FarmerLanguage lang={lang} setLang={setLang} /></div>
+        <div className="farmer-nav-footer"><button type="button" onClick={() => { drawer.current?.close(); onLogout(); }}><LogOut size={18} aria-hidden="true" />{logoutLabel}</button></div>
       </div>
     </dialog>
   </>;

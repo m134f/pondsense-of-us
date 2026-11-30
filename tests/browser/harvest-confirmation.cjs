@@ -62,15 +62,18 @@ async function main() {
     await button('Cancel').click();
     await confirm(discard, 'Keep editing');
     assert.equal(await page.getByLabel('Number of fish stocked').inputValue(), '50');
-    const mobileNav = page.getByRole('navigation', { name: 'Mobile navigation' });
-    await mobileNav.getByRole('link', { name: 'Analysis' }).click();
+    const mobileLink = async name => {
+      await button('Open menu').click();
+      await dialog('Farmer navigation').getByRole('link', { name, exact: true }).click();
+    };
+    await mobileLink('Analysis');
     await confirm(discard, 'Keep editing');
     assert.ok(page.url().endsWith('/harvest'));
-    await mobileNav.getByRole('link', { name: 'Analysis' }).click();
+    await mobileLink('Analysis');
     await confirm(discard, 'Discard changes');
     await page.getByRole('heading', { name: 'Manual water analysis' }).waitFor();
     assert.equal(writes.length, 0);
-    await mobileNav.getByRole('link', { name: 'Harvest' }).click();
+    await mobileLink('Harvest');
     await button('Add Fish Group').click();
     assert.equal(await page.getByLabel('Number of fish stocked').inputValue(), '');
     await page.getByLabel('Date fish were stocked').fill('2025-01-10');
@@ -202,8 +205,8 @@ async function main() {
     assert.equal(await page.locator('.farmer-topbar').evaluate(el => getComputedStyle(el).backgroundColor),
       await page.locator('.farmer-nav').evaluate(el => getComputedStyle(el).backgroundColor));
     await page.setViewportSize({ width: 390, height: 900 });
-    await button('More').click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Logout' }).waitFor();
+    await button('Open menu').click();
+    await dialog('Farmer navigation').getByRole('button', { name: 'Logout' }).waitFor();
     console.log('Harvest counts 100 → 60 after reload → 55 after deaths, over-count validation, same group, older samples, back and filters, SweetAlerts, and profile navigation verified.');
   } finally { await browser.close(); }
 }

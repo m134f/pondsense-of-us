@@ -68,7 +68,7 @@ async function main() {
       await noOverflow();
       if (!process.env.PONDSENSE_BROWSER_SKIP_SCREENSHOTS && (width === 390 || width === 1440)) await section.screenshot({
         path: `${output}/monitoring-${width}.png`,
-        style: '.farmer-topbar, .farmer-bottom-nav { visibility: hidden; }'
+        style: '.farmer-topbar { visibility: hidden; }'
       });
     }
     await page.getByRole('button', { name: 'Filipino', exact: true }).click();

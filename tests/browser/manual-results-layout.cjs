@@ -48,8 +48,7 @@ async function main() {
       assert.equal(saveCount, beforeReview + 1);
       await page.evaluate(() => { window.scrollTo(0, 0); return document.fonts.ready; });
       const capture = lang => page.screenshot({
-        path: `${output}/${lang}-${width}.png`, fullPage: true, animations: 'disabled',
-        style: '.farmer-bottom-nav { visibility: hidden; }'
+        path: `${output}/${lang}-${width}.png`, fullPage: true, animations: 'disabled'
       });
       await capture('english');
       {
@@ -100,7 +99,7 @@ async function main() {
         await page.keyboard.press('Tab');
         assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.manual-fish-row + .manual-fish-row > summary')), true);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no overflow at ${width}px`);
-        if (width <= 900) await button('More').click();
+        if (width <= 900) await button('Open menu').click();
         await button('Filipino').click();
         if (width <= 900) await page.keyboard.press('Escape');
         await page.getByRole('heading', { name: 'Paunang ranggo ng mga isda' }).waitFor();
@@ -112,7 +111,7 @@ async function main() {
           await page.evaluate(() => window.scrollTo(0, 0));
           await capture('filipino');
         }
-        if (width <= 900) await button('Iba pa').click();
+        if (width <= 900) await button('Buksan ang menu').click();
         await button('English').click();
         if (width <= 900) await page.keyboard.press('Escape');
       }
