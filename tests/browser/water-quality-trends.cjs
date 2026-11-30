@@ -108,7 +108,7 @@ async function main() {
     const partialTurbidity = page.getByRole('article', { name: 'Turbidity' });
     await text(partialTurbidity, '~110.00 NTU');
     await text(partialTurbidity, 'Critical');
-    await text(partialTurbidity, 'NTU not verified · Live');
+    await text(partialTurbidity, 'Live');
     const overall = page.locator('.dashboard-condition');
     await text(overall, '3/4 readings available');
     await text(overall, 'Overall status excludes turbidity');
@@ -125,7 +125,7 @@ async function main() {
     fixture = 'full';
     await go();
     const turbidity = page.getByRole('article', { name: 'Turbidity' });
-    await text(turbidity, 'NTU not verified · Live');
+    await text(turbidity, 'Live');
     await text(turbidity, 'Safe');
     await analyze.click();
     await text(fish, 'Preliminary match');
@@ -175,7 +175,7 @@ async function main() {
         const visible = await phone.locator('body').innerText();
         throw new Error(`Mobile ${width}px: ${error.message}\nPage errors: ${errors.join('; ')}\n${visible.slice(0, 300)}`);
       });
-      await mobileTurbidity.getByText(/^NTU not verified · (Live|Stale)$/).waitFor();
+      await mobileTurbidity.getByText(/^(Live|Stale)$/).waitFor();
       if (observed) await text(mobileTurbidity, 'Warning');
       assert.doesNotMatch(await mobileTurbidity.innerText(), /reference|estimated|provisional/i);
       assert.equal(await mobileTrend.getByText(/No calibrated/).count(), 0);

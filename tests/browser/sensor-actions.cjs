@@ -99,7 +99,9 @@ async function main() {
       await page.goto(url);
       await turbidity.getByText('~22.50 NTU', { exact: true }).waitFor();
       await turbidity.getByText('Safe', { exact: true }).waitFor();
-      await turbidity.getByText('NTU not verified · Live', { exact: true }).waitFor();
+      await turbidity.getByText('Live', { exact: true }).waitFor();
+      assert.equal(await turbidity.getAttribute('aria-description'), 'Approximate sensor NTU');
+      assert.doesNotMatch(await turbidity.innerText(), /NTU not verified/i);
       assert.doesNotMatch(await turbidity.innerText(), /reference|estimated|provisional/i);
       assert.equal(await comparison.getByRole('heading', { level: 3 }).count(), 0);
       await analyze.focus();
@@ -142,7 +144,7 @@ async function main() {
     scenario = 'calibrated-safe';
     await page.goto(url);
     await turbidity.getByText('~50.00 NTU', { exact: true }).waitFor();
-    await turbidity.getByText('NTU not verified · Live', { exact: true }).waitFor();
+    await turbidity.getByText('Live', { exact: true }).waitFor();
     await turbidity.getByText('Safe', { exact: true }).waitFor();
     scenario = 'calibrated-warning';
     await page.goto(url);
@@ -158,7 +160,7 @@ async function main() {
       assert.equal(await section.getByRole('article').count(), 0);
       if (scenario === 'stale') {
         await turbidity.getByText('~61.79 NTU', { exact: true }).waitFor();
-        await turbidity.getByText('NTU not verified · Stale', { exact: true }).waitFor();
+        await turbidity.getByText('Stale', { exact: true }).waitFor();
         await turbidity.getByText('Not assessed', { exact: true }).waitFor();
         assert.equal(await turbidity.getByText(/^(Safe|Warning|Critical)$/).count(), 0);
         await comparison.getByText('Waiting for fresh sensor readings.').waitFor();

@@ -1548,9 +1548,10 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
         const output = value === null ? '\u2014' : `${isTurbidity ? '~' : ''}${value.toFixed(info.decimals)}`;
         const status = live ? statuses[key] : null;
         const displayPreview = isTurbidity && live ? turbidity.status : null;
-        return <article key={key} className="dashboard-metric" aria-label={info[lang]}>
+        const approximate = isTurbidity && value !== null ? (tl ? 'Tantyang NTU mula sa sensor' : 'Approximate sensor NTU') : undefined;
+        return <article key={key} className="dashboard-metric" aria-label={info[lang]} aria-description={approximate}>
           <h2 data-metric={key}><info.Icon size={19} aria-hidden="true" />{info[lang]}</h2>
-          <strong title={isTurbidity && value !== null ? (tl ? 'Tantyang NTU mula sa sensor' : 'Approximate sensor NTU') : undefined}>
+          <strong title={approximate}>
             {output}{value !== null && <small>{info.unit}</small>}
           </strong>
           {status ? <span className={measurementBadge(status)}>{shortStatusText(status, lang)}</span>
@@ -1558,7 +1559,7 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
               : <span className="dashboard-metric-neutral">{output === '\u2014'
                 ? (tl ? 'Walang valid na sukat' : 'No valid reading') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
           {isTurbidity && value !== null && <span className="dashboard-metric-neutral">
-            {unverifiedTurbidityLabel(tl)} · {freshness}
+            {freshness}
           </span>}
         </article>;
       })}
