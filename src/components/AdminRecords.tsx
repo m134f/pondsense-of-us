@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Download } from 'lucide-react';
-import { estimatedTurbidityLabel, sensorTurbidityDisplay } from '../lib/turbidityOutput';
+import { sensorTurbidityText, sensorTurbidityDisplay } from '../lib/turbidityOutput';
 import { AdminBadge, AdminLoad, AdminRefresh, AdminTable, adminTime, exportAdminCsv, useAdminResource } from './AdminControls';
 
 type Entry = Record<string, unknown>;
@@ -21,7 +21,7 @@ const analysisStatus = (row: Entry) => String(row.status || 'Not classified');
 const telemetryTurbidity = (row: Entry) => {
   if (Number(row.water_contact_confirmed) !== 1) return missing;
   const { value } = sensorTurbidityDisplay(readingNumber(row.turbidity_ntu), readingNumber(row.turbidity_voltage));
-  return value === null ? missing : estimatedTurbidityLabel(value);
+  return value === null ? missing : sensorTurbidityText(value);
 };
 
 const telemetry: Report = {

@@ -3,7 +3,7 @@ import { confirmAction, showErrorToast, showSuccessToast, showWarningToast } fro
 import { historyRecordDay, historyTimestamp, manilaDay, resolveHistoryRange, type HistoryPeriod } from './lib/historyDates';
 import { upsertRecentHistoryRecord } from './lib/historyRecords';
 import { sensorTurbidityValue, compareSensorSamples, sensorConnectionState } from './lib/sensorDisplay';
-import { estimatedTurbidityLabel, sensorTurbidityDisplay, turbidityOutput } from './lib/turbidityOutput';
+import { sensorTurbidityDisplay, sensorTurbidityText, turbidityOutput, uncalibratedTurbidityLabel } from './lib/turbidityOutput';
 import { proposedTurbidityRule, turbidityStatusLabel, type TurbidityAlertRule } from './lib/turbidityAlert';
 import { SessionLoading } from './components/SessionLoading';
 import { apiErrorMessage } from './lib/apiError';
@@ -1485,7 +1485,7 @@ function SensorFishComparison({ telemetry, live, fish, rule, lang }: {
               if (key === 'turbidity' && provisionalTurbidity?.value != null) return <div key={key}>
                 <dt><info.Icon size={16} aria-hidden="true" />{info[lang]}</dt>
                 <dd><strong>~{provisionalTurbidity.value.toFixed(info.decimals)}{info.unit}</strong>
-                  <small>{tl ? 'Paunang' : 'Provisional'}: {turbidityStatusLabel(provisionalTurbidity.status, tl)}</small></dd>
+                  <small>{turbidityStatusLabel(provisionalTurbidity.status, tl)} · {uncalibratedTurbidityLabel(tl)}</small></dd>
                 <dd data-fit="missing">{tl ? 'Hindi kasama sa score' : 'Not scored'}</dd>
               </div>;
               const label = !check ? (tl ? 'Walang sukat' : 'Not measured')
@@ -1549,11 +1549,11 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
             {output}{value !== null && <small>{info.unit}</small>}
           </strong>
           {status ? <span className={measurementBadge(status)}>{shortStatusText(status, lang)}</span>
-            : displayPreview ? <span className={measurementBadge(displayPreview)}>{tl ? 'Paunang' : 'Provisional'}: {turbidityStatusLabel(displayPreview, tl)}</span>
+            : displayPreview ? <span className={measurementBadge(displayPreview)}>{turbidityStatusLabel(displayPreview, tl)}</span>
               : <span className="dashboard-metric-neutral">{output === '\u2014'
                 ? (tl ? 'Walang valid na sukat' : 'No valid reading') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
           {isTurbidity && value !== null && <span className="dashboard-metric-neutral">
-            {freshness}
+            {uncalibratedTurbidityLabel(tl)} · {freshness}
           </span>}
         </article>;
       })}
@@ -2242,20 +2242,20 @@ function DashboardTrends({
   );
 }
 
-function historyTurbidityText(row: SessionRecord) {
+function historyTurbidityText(row: SessionRecord, tl = false) {
   if (row.inputMode === 'sensor') {
     const { value } = sensorTurbidityDisplay(row.turbidity, row.turbidityVoltage, row.turbidityEstimated);
-    return value === null ? '\u2014' : estimatedTurbidityLabel(value);
+    return value === null ? '\u2014' : sensorTurbidityText(value, tl);
   }
   return turbidityOutput(row.turbidity, row.turbidityVoltage, row.turbidityRaw, row.turbidityEstimated);
 }
 
-function historyMeasurements(row: SessionRecord): [string, string | number | null][] {
+function historyMeasurements(row: SessionRecord, tl = false): [string, string | number | null][] {
   return [
     ["pH", row.ph],
     ["Temperature", row.temperature == null ? "--" : `${row.temperature} °C`],
     ["DO", row.dissolvedOxygen == null ? "--" : `${row.dissolvedOxygen} mg/L`],
-    ["Turbidity", historyTurbidityText(row)]
+    ["Turbidity", historyTurbidityText(row, tl)]
   ];
 }
 
@@ -2378,7 +2378,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
             <div className="mt-1">{sourceBadge(row)}</div>
             {isPartialSession(row) && <p className="mt-1 text-sm text-slate-600">{partialLabel}</p>}
             <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
-              {historyMeasurements(row).map(([label, value]) => <div key={label}><dt className="text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}
+              {historyMeasurements(row, tl).map(([label, value]) => <div key={label}><dt className="text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}
             </dl><p className="mt-3 border-t border-slate-100 pt-3 font-semibold">{historyFishDisplay(row, fishDb, lang).fish} · {historyFishDisplay(row, fishDb, lang).score}</p>
             {historyFishDisplay(row, fishDb, lang).note && <p className="mt-1 text-xs text-amber-800">{historyFishDisplay(row, fishDb, lang).note}</p>}
             <button className="soft-button mt-3" onClick={() => setRecord(row)}><Eye size={17} />{detailLabel}</button>
@@ -2409,7 +2409,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
                     <td className="px-4 py-3">{row.ph ?? '--'}</td>
                     <td className="px-4 py-3">{row.temperature ?? '--'}</td>
                     <td className="px-4 py-3">{row.dissolvedOxygen ?? '--'}</td>
-                    <td className="px-4 py-3">{historyTurbidityText(row)}</td>
+                    <td className="px-4 py-3">{historyTurbidityText(row, tl)}</td>
                     <td className="px-4 py-3 font-bold">{fishDisplay.fish}{fishDisplay.note && <span className="mt-1 block text-xs font-normal text-amber-800">{fishDisplay.note}</span>}</td>
                     <td className="px-4 py-3 font-black text-teal-700">{fishDisplay.score}</td>
                     <td className="px-4 py-3">
@@ -2428,7 +2428,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
       {filteredSessions.length > 0 && <details className="farmer-history-trends"><summary>{tl ? 'Mga trend sa kalidad ng tubig' : 'Historical water quality charts'}</summary><DashboardTrends sessions={filteredSessions} text={text} lang={lang} /></details>}
       <dialog className="farmer-record-dialog" ref={detailDialog} onClose={() => setRecord(null)} aria-labelledby="water-record-title">
         {record && <><div className="flex items-start justify-between gap-3"><div><h2 id="water-record-title" className="text-xl font-bold">{lang === 'tl' ? 'Tala ng Pagsukat' : 'Measurement Record'}</h2><p>{record.timestamp}</p></div><form method="dialog"><button title={lang === 'tl' ? 'Isara' : 'Close'} aria-label={lang === 'tl' ? 'Isara' : 'Close'} className="farmer-icon-button" autoFocus><X size={20} /></button></form></div>
-          <dl className="my-4 grid grid-cols-2 gap-3">{historyMeasurements(record).map(([label, value]) => <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}</dl>
+          <dl className="my-4 grid grid-cols-2 gap-3">{historyMeasurements(record, tl).map(([label, value]) => <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}</dl>
           <div className="flex flex-wrap items-center gap-2">{sourceBadge(record)}<span className={measurementBadge(historyStatus(record))}>{statusText(historyStatus(record), lang)}</span></div>
           {isPartialSession(record) && <p className="mt-2 text-sm text-slate-600">{partialLabel}</p>}
           <p className="mt-3 font-semibold">{historyFishDisplay(record, fishDb, lang).fish} · {historyFishDisplay(record, fishDb, lang).score}</p><p className="text-sm text-slate-600">{historyFishDisplay(record, fishDb, lang).note}</p></>}

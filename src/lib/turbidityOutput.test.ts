@@ -12,7 +12,7 @@ test('dashboard reference matches the ESP32 serial reading and rounding', () => 
 });
 
 test('reference conversion for the recorded sample voltages and live screenshot', () => {
-  for (const [volts, ntu] of [[0.951, 90.27], [0.959, 89.92], [1.296, 75.18], [1.859, 50.54], [2.007, 44.07], [2.017, 43.63], [2.019, 43.54]]) {
+  for (const [volts, ntu] of [[0.951, 90.27], [0.959, 89.92], [0.967, 89.57], [1.296, 75.18], [1.859, 50.54], [2.007, 44.07], [2.017, 43.63], [2.019, 43.54]]) {
     assert.equal(serialReferenceNtu(volts), ntu);
   }
 });

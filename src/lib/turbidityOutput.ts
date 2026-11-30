@@ -15,9 +15,13 @@ export function sensorTurbidityDisplay(ntu: number | null | undefined, voltage: 
     status: classifyTurbidity(value, 'uncalibrated', proposedTurbidityRule, 'preview') };
 }
 
-export function estimatedTurbidityLabel(value: number, tl = false) {
+export function uncalibratedTurbidityLabel(tl = false) {
+  return tl ? 'Hindi calibrated' : 'Uncalibrated';
+}
+
+export function sensorTurbidityText(value: number, tl = false) {
   const status = classifyTurbidity(value, 'uncalibrated', proposedTurbidityRule, 'preview');
-  return `~${value.toFixed(2)} NTU · ${tl ? 'Tantya · Paunang' : 'Estimated · Provisional'}: ${turbidityStatusLabel(status, tl)}`;
+  return `~${value.toFixed(2)} NTU · ${turbidityStatusLabel(status, tl)} · ${uncalibratedTurbidityLabel(tl)}`;
 }
 
 export function turbidityOutput(ntu: number | null | undefined, voltage: number | null | undefined, raw: number | null | undefined, estimated = false) {

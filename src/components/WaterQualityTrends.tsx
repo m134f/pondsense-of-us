@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, TrendingUp } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis, usePlotArea, useXAxisInverseDataSnapScale } from 'recharts';
 import { filterTrendReadings, makeTrendSeries, trendParameters, trendRanges, type TrendParameter, type TrendRange, type TrendReading } from '../lib/sensorTrends';
-import { estimatedTurbidityLabel } from '../lib/turbidityOutput';
+import { sensorTurbidityText } from '../lib/turbidityOutput';
 
 type Lang = 'en' | 'tl';
 type Point = ReturnType<typeof makeTrendSeries>['rows'][number];
@@ -98,7 +98,7 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
   const label = (row: PlotRow, key: TrendParameter) => {
     const point = row.values[key];
     if (key === 'turbidity') {
-      return point.value === null ? noReading : estimatedTurbidityLabel(point.value, tl);
+      return point.value === null ? noReading : sensorTurbidityText(point.value, tl);
     }
     return point.value != null ? `${number.format(point.value)} ${metadata[key].unit}` : noReading;
   };
@@ -169,7 +169,7 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
     <div className="dashboard-trend-caption">
       <span>{tl ? `${rows.length} sample · PHT` : `${rows.length} samples · PHT`}{plotted.length > 1 && (tl ? ' · Magkakahiwalay na scale' : ' · Independent scales')}</span>
       {sampleRange && <span>{tl ? 'Oras ng mga sample' : 'Sample timestamps'}: {sampleRange} (PHT)</span>}
-      {plotted.includes('turbidity') && <span>{tl ? 'Tantya ang NTU ng labo' : 'Turbidity NTU is estimated'}</span>}
+      {plotted.includes('turbidity') && <span>{tl ? 'Hindi calibrated ang NTU ng labo' : 'Uncalibrated turbidity NTU'}</span>}
       {deviceMessage && <span>{deviceMessage}</span>}
       {readings.length >= 60 && <span>{tl ? 'Hanggang 60 pinakahuling tala.' : 'Up to 60 recent samples.'}</span>}
       {untimedIds.length > 0 && <span>{tl ? `${untimedIds.length} sample na walang tiyak na oras` : `${untimedIds.length} untimed samples omitted`}</span>}
