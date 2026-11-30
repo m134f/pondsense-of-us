@@ -50,13 +50,26 @@ test('turbidity research bands include both breakpoints in Moderate limitation',
   }
 });
 
-test('raw, estimated, missing and invalid turbidity samples are excluded and break the trace', () => {
+test('plottable voltage uses the ESP32 reference and never connects to the verified trace', () => {
+  const input = [row(1, 40_000, { turbidityNtu: 0, voltage: 1.628 }),
+    row(2, 30_000, { turbidityNtu: null, voltage: 2.03 }),
+    row(3, 20_000, { turbidityNtu: 999, turbidityEstimated: true, voltage: 1.089 }),
+    row(4, 10_000, { turbidityNtu: 100, voltage: 1.628 })];
+  const { rows, segments, latest } = makeTrendSeries(filterTrendReadings(input, 1, now).points, 'turbidity');
+  assert.deepEqual(rows.map(point => [point.value, point.segment, point.reference]), [
+    [0, 0, false], [43.06, 1, true], [84.23, 1, true], [100, 2, false]
+  ]);
+  assert.deepEqual(segments.map(segment => segment.reference), [false, true, false]);
+  assert.deepEqual(latest, { time: now - 10_000, value: 100 });
+});
+
+test('raw counts, estimates without usable voltage, and invalid samples break the trace', () => {
   const input = [row(1, 40_000, { turbidityNtu: 0 }), row(2, 30_000, { turbidityNtu: null, rawValue: 250 }),
     row(3, 20_000, { turbidityNtu: 120, turbidityEstimated: true }), row(4, 15_000, { turbidityNtu: null }),
-    row(5, 10_000, { turbidityNtu: -5, rawValue: 250 }), row(6, 0, { turbidityNtu: 100 })];
+    row(5, 10_000, { turbidityNtu: -5, rawValue: 250, voltage: 3.3 }), row(6, 0, { turbidityNtu: 100 })];
   const { rows, latest } = makeTrendSeries(filterTrendReadings(input, 1, now).points, 'turbidity');
-  assert.deepEqual(rows.map(point => [point.value, point.segment, point.uncalibrated]), [
-    [0, 0, false], [null, null, true], [null, null, true], [null, null, false], [null, null, false], [100, 1, false]
+  assert.deepEqual(rows.map(point => [point.value, point.segment, point.reference]), [
+    [0, 0, false], [null, null, false], [null, null, false], [null, null, false], [null, null, false], [100, 1, false]
   ]);
   assert.deepEqual(latest, { time: now, value: 100 });
 });

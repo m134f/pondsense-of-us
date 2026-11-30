@@ -94,12 +94,14 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
   const tick = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Manila', ...(span >= 86_400_000
     ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit', ...(span < 300_000 ? { second: '2-digit' } : {}) }) });
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  const referenceLabel = tl ? 'Sanggunian ng ESP32' : 'ESP32 reference';
   const label = (row: PlotRow, key: TrendParameter) => {
+    const point = row.values[key];
     if (key === 'turbidity') {
       const sample = row.reading;
+      if (point.reference && point.value !== null) return `~${point.value.toFixed(2)} NTU · ${referenceLabel}`;
       return turbidityOutput(sample.turbidityNtu, sample.voltage, sample.rawValue, sample.turbidityEstimated);
     }
-    const point = row.values[key];
     return point.value != null ? `${number.format(point.value)} ${metadata[key].unit}` : (tl ? 'Walang sukat' : 'No reading');
   };
   const sampleDetails = (row: PlotRow) => <><strong>{stamp.format(row.time)} PHT</strong><dl>{shown.map(key => (
@@ -143,7 +145,7 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
             const row = active ? rows.find(point => point.time === Number(time)) : null;
             return row ? <div className="dashboard-trend-tooltip">{sampleDetails(row)}</div> : null;
           }} />
-          {plotted.flatMap((key, index) => series[key].segments.map(segment => <Line key={`${key}-${segment}`}
+          {plotted.flatMap((key, index) => series[key].segments.map(({ index: segment, reference }) => <Line key={`${key}-${segment}`}
             name={metadata[key][lang]} dataKey={(row: PlotRow) => {
               const { value, segment: rowSegment } = row.values[key];
               if (value == null || rowSegment !== segment) return null;
@@ -152,8 +154,9 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
               const [low, high] = scales[key]!;
               return plotted.length - 1 - index + .12 + .76 * (value - low) / (high - low);
             }}
-            type="linear" stroke={metadata[key].color} strokeWidth={2}
-            dot={{ r: size.width < 420 && rows.length > 20 ? 1.5 : 2.5, fill: metadata[key].color, strokeWidth: 0 }}
+            type="linear" stroke={metadata[key].color} strokeWidth={2} strokeDasharray={reference ? '5 3' : undefined}
+            dot={{ r: size.width < 420 && rows.length > 20 ? 1.5 : 2.5, fill: reference ? '#fff' : metadata[key].color,
+              stroke: metadata[key].color, strokeWidth: reference ? 1.25 : 0 }}
             activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />))}
           <SampleTap pick={setSelectedTime} />
         </LineChart>
@@ -168,6 +171,8 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
     <div className="dashboard-trend-caption">
       <span>{tl ? `${rows.length} sample · PHT` : `${rows.length} samples · PHT`}{plotted.length > 1 && (tl ? ' · Magkakahiwalay na scale' : ' · Independent scales')}</span>
       {sampleRange && <span>{tl ? 'Oras ng mga sample' : 'Sample timestamps'}: {sampleRange} (PHT)</span>}
+      {shown.includes('turbidity') && series.turbidity.segments.some(segment => segment.reference) &&
+        <span>{tl ? 'Putol-putol na guhit: sanggunian ng ESP32' : 'Dashed turbidity trace: ESP32 reference'}</span>}
       {deviceMessage && <span>{deviceMessage}</span>}
       {readings.length >= 60 && <span>{tl ? 'Hanggang 60 pinakahuling tala.' : 'Up to 60 recent samples.'}</span>}
       {untimedIds.length > 0 && <span>{tl ? `${untimedIds.length} sample na walang tiyak na oras` : `${untimedIds.length} untimed samples omitted`}</span>}

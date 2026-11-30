@@ -1,4 +1,5 @@
 import { chartValue, classCGuidelines } from './waterGuidelines';
+import { serialReferenceNtu } from './turbidityOutput';
 
 export const trendParameters = ['ph', 'dissolvedOxygen', 'temperature', 'turbidity'] as const;
 export type TrendParameter = typeof trendParameters[number];
@@ -50,24 +51,27 @@ export function filterTrendReadings(readings: TrendReading[], days: TrendRange, 
 }
 
 export function makeTrendSeries(points: ReturnType<typeof filterTrendReadings>['points'], parameter: TrendParameter, untimedIds: number[] = []) {
-  const segments: number[] = [];
-  let previousValid: { time: number; id: number; assignmentId?: string | null } | null = null;
+  const segments: { index: number; reference: boolean }[] = [];
+  let previousValid: { time: number; id: number; assignmentId?: string | null; reference: boolean } | null = null;
   const rows = points.map(([time, reading]) => {
     const raw = parameter === 'temperature' ? reading.temperatureC : parameter === 'turbidity' ? reading.turbidityNtu : reading[parameter];
-    // The sensor API supplies null NTU for raw-only uploads; never convert raw counts here.
-    const estimated = parameter === 'turbidity' && (reading.turbidityEstimated === true ||
-      (raw == null && typeof reading.rawValue === 'number' && Number.isFinite(reading.rawValue)));
-    const value = chartValue(parameter, raw, estimated);
+    const measured = chartValue(parameter, raw, parameter === 'turbidity' && reading.turbidityEstimated === true);
+    const fallback = parameter === 'turbidity' && measured === null ? serialReferenceNtu(reading.voltage) : null;
+    const reference = fallback !== null;
+    const value = measured ?? fallback;
     if (value === null) {
       previousValid = null;
-      return { time, value, segment: null, uncalibrated: estimated };
+      return { time, value, segment: null, reference };
     }
     // An untimed upload cannot be plotted. Conservatively break the trace if it
     // arrived between these two records rather than assigning it a sample time.
-    if (previousValid === null || previousValid.assignmentId !== reading.assignmentId || time - previousValid.time >= trendGapMs || untimedIds.some(id =>
-      previousValid !== null && id > Math.min(previousValid.id, reading.id) && id < Math.max(previousValid.id, reading.id))) segments.push(segments.length);
-    previousValid = { time, id: reading.id, assignmentId: reading.assignmentId };
-    return { time, value, segment: segments.length - 1, uncalibrated: false };
+    if (previousValid === null || previousValid.reference !== reference || previousValid.assignmentId !== reading.assignmentId ||
+      time - previousValid.time >= trendGapMs || untimedIds.some(id =>
+        previousValid !== null && id > Math.min(previousValid.id, reading.id) && id < Math.max(previousValid.id, reading.id))) {
+      segments.push({ index: segments.length, reference });
+    }
+    previousValid = { time, id: reading.id, assignmentId: reading.assignmentId, reference };
+    return { time, value, segment: segments.length - 1, reference };
   });
   const last = [...rows].reverse().find(row => row.value !== null);
   return { rows, segments, latest: last?.value != null ? { time: last.time, value: last.value } : null };

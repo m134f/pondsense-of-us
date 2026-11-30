@@ -84,7 +84,9 @@ async function main() {
     await page.touchscreen.tap(plot.x + plot.width / 2, plot.y + plot.height / 2);
     await trend.locator('.dashboard-trend-picked').getByText(/°C/).waitFor();
     await trend.getByText('View readings', { exact: true }).click();
-    await trend.getByText('1.628 V', { exact: true }).first().waitFor();
+    const rows = trend.getByRole('table');
+    await text(rows, '~60.65 NTU · ESP32 reference');
+    await text(rows, '36 NTU');
     const ph = trend.getByRole('button', { name: 'pH', exact: true });
     await ph.click();
     assert.equal(await ph.getAttribute('aria-pressed'), 'false');
@@ -156,22 +158,27 @@ async function main() {
         await svg.scrollIntoViewIfNeeded();
       }
       await phone.waitForFunction(() => new Set(Array.from(document.querySelectorAll('.dashboard-trend-plot path.recharts-line-curve'))
-        .filter(path => path.getBBox().width > 0).map(path => path.getAttribute('stroke'))).size === 3);
+        .filter(path => path.getBBox().width > 0).map(path => path.getAttribute('stroke'))).size === 4);
       const box = await svg.boundingBox();
       assert.ok(box.width > 240 && box.width <= width && box.height >= 200, JSON.stringify(box));
       const spans = await svg.locator('path.recharts-line-curve').evaluateAll(paths => [...new Set(paths.map(path => path.getAttribute('stroke')))]
         .map(stroke => paths.filter(path => path.getAttribute('stroke') === stroke).map(path => path.getBBox()).filter(box => box.width > 0)
           .reduce(([min, max], bounds) => [Math.min(min, bounds.y), Math.max(max, bounds.y + bounds.height)], [Infinity, -Infinity]))
         .sort(([a], [b]) => a - b));
-      assert.equal(spans.length, 3);
-      assert.ok(spans[0][1] < spans[1][0] && spans[1][1] < spans[2][0], JSON.stringify(spans));
+      assert.equal(spans.length, 4);
+      assert.ok(spans.slice(1).every(([min], index) => spans[index][1] < min), JSON.stringify(spans));
       await phone.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
-      await mobileTrend.locator('.dashboard-trend-picked').getByText('1.628 V', { exact: true }).waitFor();
-      for (const name of ['pH', 'Dissolved Oxygen (mg/L)']) {
+      await text(mobileTrend.locator('.dashboard-trend-picked'), '~60.65 NTU · ESP32 reference');
+      for (const name of ['pH', 'Dissolved Oxygen (mg/L)', 'Temperature (°C)']) {
         const toggle = mobileTrend.getByRole('button', { name, exact: true });
         await toggle.tap();
         assert.equal(await toggle.getAttribute('aria-pressed'), 'false', name);
       }
+      await text(mobileTrend, 'Dashed turbidity trace: ESP32 reference');
+      const dashedTrace = svg.locator('.recharts-line-curve[stroke-dasharray="5 3"]').first();
+      await dashedTrace.waitFor({ state: 'attached' });
+      assert.ok(await dashedTrace.evaluate(path => path.getTotalLength() > 0));
+      assert.equal(await mobileTrend.getByText('No valid readings for the selected period and parameters.').count(), 0);
       const caption = mobileTrend.locator('.dashboard-trend-caption > span').first();
       assert.equal(await caption.textContent(), '6 samples · PHT');
       await mobileTrend.getByRole('button', { name: '7 Days' }).tap();
