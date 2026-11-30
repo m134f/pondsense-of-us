@@ -67,7 +67,7 @@ test('fishpen SMS database and HTTP integration', { skip: process.env.RUN_SMS_DB
     });
     await t.test('owner-only and missing caretaker: one accepted attempt', async () => {
       const pen = await newPen(); await queue(pen); await drainWaterSms(db, sender, true);
-      assert.equal(calls.length, 1); assert.equal(calls[0].phone, '+639111111111'); assert.match(calls[0].message, /Reading: 34 C/);
+      assert.equal(calls.length, 1); assert.equal(calls[0].phone, '+639111111111'); assert.match(calls[0].message, /Temp: 34 C/);
       assert.equal((await rows(`SELECT status FROM sms_water_attempts WHERE fishpen_id=${pen}`))[0].status, 'accepted');
     });
     await t.test('both recipients get the same warning with separate status', async () => {
@@ -159,6 +159,46 @@ test('fishpen SMS database and HTTP integration', { skip: process.env.RUN_SMS_DB
       assert.ok(waterHistory.data.logs.length > 0);
       assert.ok(waterHistory.data.logs.every((row: { owner_user_id: number }) => row.owner_user_id === 1));
     });
+    await t.test('simultaneous confirmed pH and DO produce one combined SMS per recipient', async t => {
+      await db.query("UPDATE sms_fishpens SET caretaker_phone = '+639555555555', caretaker_enabled = 1 WHERE device_id = 2");
+      const start = calls.length;
+      const now = Date.now();
+      const submit = (sourceId: number, sampledAt: number) => queueIncidentSms(db, {
+        owner: 2, deviceId: 2, sourceId, sourceKind: 'telemetry',
+        measurements: sensorSmsMeasurements({ ph: 5.8, dissolvedOxygen: 2.4, temperature: 33, turbidity: 150 }, {
+          sampledAt: new Date(sampledAt).toISOString(), verifiedParameters: ['ph', 'dissolvedOxygen', 'temperature', 'turbidity'], probeSubmerged: true
+        })
+      }, now);
+      await submit(201, now - 2_000);
+      await drainIncidentSms(db, sender, true);
+      assert.equal(calls.length, start);
+
+      await submit(202, now - 1_000);
+      await submit(202, now - 1_000);
+      await submit(203, now);
+      await drainIncidentSms(db, sender, true);
+      const stamp = new Date(now).toLocaleString('en-PH', { timeZone: 'Asia/Manila', hour12: false });
+      const message = `Cuyab's Bay Pen ALERT: Kritikal\nFishpen: Cuyab B\npH: 5.8; DO: 2.4 mg/L\n${stamp} PHT\nSuriin ang isda at tubig. Sukatin ulit.`;
+      assert.deepEqual(calls.slice(start), [{ phone: '+639222222222', message }, { phone: '+639555555555', message }]);
+      assert.match(message, /^[A-Za-z0-9 :.,;/'\n]+$/);
+      assert.ok(message.length <= 160);
+      const notifications = await rows('SELECT incident_id, kind, critical_keys, status FROM sms_critical_notifications WHERE owner_user_id = 2 ORDER BY id');
+      assert.equal(new Set(notifications.map(row => row.incident_id)).size, 1);
+      assert.deepEqual(notifications.map(row => [row.kind, row.critical_keys, row.status]),
+        [['initial', 'ph,dissolvedOxygen', 'accepted'], ['initial', 'ph,dissolvedOxygen', 'accepted']]);
+      await submit(204, now + 1);
+      await drainIncidentSms(db, sender, true);
+      assert.equal(calls.length, start + 2);
+
+      await db.query('UPDATE sms_critical_notifications SET created_at = DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 7 HOUR) WHERE owner_user_id = 2');
+      await submit(205, now + 2);
+      await submit(206, now + 3);
+      await drainIncidentSms(db, sender, true);
+      const reminderStamp = new Date(now + 3).toLocaleString('en-PH', { timeZone: 'Asia/Manila', hour12: false });
+      const reminder = message.replace(' ALERT:', ' REMINDER:').replace(stamp, reminderStamp);
+      assert.deepEqual(calls.slice(start + 2), [{ phone: '+639222222222', message: reminder }, { phone: '+639555555555', message: reminder }]);
+      t.diagnostic(JSON.stringify({ message, characters: message.length, estimatedSegments: 1 }));
+    });
     await t.test('critical alerts honor the SMS override and the rolling limit for each recipient', async () => {
       const path = '/admin/owners/1/sms-recipients';
       const { fishpen } = (await request(path, 3, 'GET', undefined, 7)).data;
@@ -188,6 +228,54 @@ test('fishpen SMS database and HTTP integration', { skip: process.env.RUN_SMS_DB
       assert.deepEqual(calls.slice(start).map(call => call.phone), [ownerPhone, caretakerPhone]);
       assert.equal((await rows('SELECT phone FROM users WHERE id=1'))[0].phone, '+639111111111');
       assert.equal((await rows('SELECT owner_user_id FROM sensor_devices WHERE id=1'))[0].owner_user_id, 1);
+    });
+    await t.test('a later confirmed Critical parameter obeys the update cooldown and rolling cap per recipient', async () => {
+      const start = calls.length;
+      const ownerPhone = '+639144444444', caretakerPhone = '+639987654321';
+      const [[state]] = await db.query<RowDataPacket[]>(`SELECT incident_id, fishpen_id,
+        DATE_FORMAT(last_sampled_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS sampled_iso FROM sms_critical_state WHERE owner_user_id = 1`);
+      const previousSample = Date.parse(state.sampled_iso);
+      const now = Math.max(Date.now(), previousSample + 5_000);
+      const submit = (id: number, offset: number) => queueIncidentSms(db, {
+        owner: 1, deviceId: 1, sourceId: id, sourceKind: 'telemetry',
+        measurements: sensorSmsMeasurements({ ph: 5, dissolvedOxygen: 2.4 }, {
+          sampledAt: new Date(previousSample + offset).toISOString(), verifiedParameters: ['ph', 'dissolvedOxygen']
+        })
+      }, now);
+      const priorUpdates = [[401, ownerPhone, 10], [402, caretakerPhone, 31], [403, caretakerPhone, 120]] as const;
+      await db.query(`INSERT INTO sms_critical_notifications
+        (incident_id, fishpen_id, owner_user_id, device_id, fishpen_name, recipient_type, recipient_phone,
+         kind, critical_keys, source_kind, source_id, measured_at, message, status, created_at) VALUES ?`,
+        [priorUpdates.map(([id, phone, minutes]) => {
+          const stamp = new Date(now - minutes * 60_000).toISOString().slice(0, 23).replace('T', ' ');
+          return [id, state.fishpen_id, 1, 1, 'Cuyab A', phone === ownerPhone ? 'owner' : 'caretaker', phone,
+            'update', 'ph', 'telemetry', id, stamp, 'Fixture only', 'accepted', stamp];
+        })]);
+
+      await submit(104, 1);
+      await drainIncidentSms(db, sender, true);
+      assert.equal(calls.length, start, 'one Critical DO sample does not confirm');
+      await submit(105, 2);
+      await drainIncidentSms(db, sender, true);
+      assert.equal(calls.length, start, 'owner is on cooldown and caretaker is at the rolling cap');
+
+      await db.query('UPDATE sms_critical_notifications SET created_at = DATE_SUB(created_at, INTERVAL 20 MINUTE) WHERE source_id = 401');
+      await submit(106, 3);
+      await drainIncidentSms(db, sender, true);
+      assert.deepEqual(calls.slice(start).map(call => call.phone), [ownerPhone]);
+
+      await db.query('UPDATE sms_critical_notifications SET created_at = DATE_SUB(created_at, INTERVAL 24 HOUR) WHERE source_id = 403');
+      await submit(107, 4);
+      await drainIncidentSms(db, sender, true);
+      await submit(108, 5);
+      await drainIncidentSms(db, sender, true);
+      assert.deepEqual(calls.slice(start).map(call => call.phone), [ownerPhone, caretakerPhone]);
+      assert.ok(calls.slice(start).every(call => call.message.startsWith("Cuyab's Bay Pen UPDATE: Kritikal\n") &&
+        call.message.includes('pH: 5; DO: 2.4 mg/L')));
+      const updates = await rows(`SELECT incident_id, kind, critical_keys FROM sms_critical_notifications
+        WHERE source_id IN (106, 107) AND owner_user_id = 1 ORDER BY id`);
+      assert.deepEqual(updates.map(row => [row.incident_id, row.kind, row.critical_keys]),
+        [[state.incident_id, 'update', 'ph,dissolvedOxygen'], [state.incident_id, 'update', 'ph,dissolvedOxygen']]);
     });
     await t.test('multiple fishpens and device reassignment do not leak recipients', async () => {
       const a = await newPen('+639444444444'), b = await newPen('+639555555555', 2); const start = calls.length;

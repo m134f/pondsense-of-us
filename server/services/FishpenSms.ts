@@ -1,7 +1,8 @@
 import type { Pool, PoolConnection } from 'mysql2/promise';
 import type { RowDataPacket } from 'mysql2';
-import { recommend, referenceThresholds, units, parameters, type Measurements, type Parameter, type Recommendation } from '../../src/lib/recommendations';
+import { recommend, referenceThresholds, parameters, type Measurements, type Parameter, type Recommendation } from '../../src/lib/recommendations';
 import { isSmsConfigured, sendSms } from '../sms';
+import { legacyWaterSms } from './SmsTemplates';
 
 const utcSql = (date: Date) => date.toISOString().slice(0, 23).replace('T', ' ');
 
@@ -66,8 +67,7 @@ export function alertSignature(item: Recommendation): string | null {
 }
 
 export function formatWaterSms(name: string, item: Recommendation) {
-  const stamp = new Date(item.recordedAt!).toLocaleString('en-PH', { timeZone: 'Asia/Manila', hour12: false });
-  return `PONDSENSE ALERT!\nStatus: ${item.state === 'critical' ? 'DANGER' : 'WARNING'}\nFishpen: ${name}\nParameter: ${item.parameter}\nReading: ${item.value} ${units[item.parameter]}\nTime: ${stamp} PHT\nAction: Please check water conditions and fish behavior.`;
+  return legacyWaterSms(name, item.parameter, item.value, Date.parse(item.recordedAt!), item.state === 'critical');
 }
 
 export async function ownedFishpen(connection: Pool | PoolConnection, id: number, owner: number, lock = false) {

@@ -5,6 +5,7 @@ import { assignedFishpen } from './OwnerFishpen';
 import { isSmsConfigured, sendSms } from '../sms';
 import { incidentRecipients, waterSmsPolicy } from './FishpenSms';
 import { advanceIncident, chooseNotification, sensorSnapshot, ROLLING_DAY_MS, SNAPSHOT_MAX_AGE_MS, type IncidentState } from './IncidentPolicy';
+import { criticalWaterSms, type IncidentNotificationKind } from './SmsTemplates';
 
 const sqlTime = (ms: number) => new Date(ms).toISOString().slice(0, 23).replace('T', ' ');
 const parseJson = <T>(value: unknown, fallback: T): T => {
@@ -12,12 +13,6 @@ const parseJson = <T>(value: unknown, fallback: T): T => {
   catch { return fallback; }
 };
 const asMs = (value: unknown) => value ? Date.parse(String(value)) : null;
-
-function combinedMessage(name: string, keys: Parameter[], values: Partial<Record<Parameter, number>>, at: number) {
-  const readings = keys.map(key => `${key}: ${values[key]}`).join('; ');
-  const time = new Date(at).toLocaleString('en-PH', { timeZone: 'Asia/Manila', hour12: false });
-  return `PONDSENSE CRITICAL WATER ALERT\nFishpen: ${name}\n${readings}\nMeasured: ${time} PHT\nCheck fish and water now. Confirm with a fresh test; contact BFAR/LGU if distress continues.`.slice(0, 480);
-}
 
 export async function queueIncidentSms(db: Pool, input: { owner: number; deviceId: number; fishpenId?: number; assignmentId?: string; sourceId: number; sourceKind: 'telemetry' | 'sensor-full'; measurements: Measurements }, now = Date.now()) {
   if (!waterSmsPolicy().reviewed) return;
@@ -94,7 +89,7 @@ export async function queueIncidentSms(db: Pool, input: { owner: number; deviceI
       if (pending) {
         await connection.execute(`UPDATE sms_critical_notifications SET critical_keys = ?, source_kind = ?, source_id = ?, measured_at = ?, message = ?
           WHERE id = ? AND status = 'pending'`, [keys.join(','), input.sourceKind, input.sourceId, sqlTime(snapshot.at),
-          combinedMessage(pen.name, keys, snapshot.values, snapshot.at), pending.id]);
+          criticalWaterSms(pending.kind as IncidentNotificationKind, pen.name, keys, snapshot.values, snapshot.at), pending.id]);
         continue;
       }
       const [budgetRows] = await connection.query<RowDataPacket[]>(`SELECT kind, status,
@@ -110,7 +105,7 @@ export async function queueIncidentSms(db: Pool, input: { owner: number; deviceI
          kind, critical_keys, source_kind, source_id, measured_at, message, assignment_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [incidentId, pen.id, input.owner, input.deviceId, pen.name, recipient.type, recipient.phone, kind, keys.join(','),
-          input.sourceKind, input.sourceId, sqlTime(snapshot.at), combinedMessage(pen.name, keys, snapshot.values, snapshot.at), input.assignmentId ?? null]);
+          input.sourceKind, input.sourceId, sqlTime(snapshot.at), criticalWaterSms(kind, pen.name, keys, snapshot.values, snapshot.at), input.assignmentId ?? null]);
     }
     await connection.commit();
   } catch (error) { await connection.rollback(); throw error; }

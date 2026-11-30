@@ -16,6 +16,7 @@ import { publicMonitoringRouter } from './routes/publicMonitoring';
 import { validateManual } from '../src/lib/manualValidation';
 import { parseManualSaveTime, saveManualReading } from './services/ManualReadings';
 import { loadReadingHistory, readingHistoryBounds } from './services/ReadingHistory';
+import { farmerBrand } from '../src/lib/farmerBrand';
 import "dotenv/config";
 import crypto from "node:crypto";
 import express from "express";
@@ -29,6 +30,7 @@ import { DecisionSupportService, type AlertResult } from "./services/DecisionSup
 import { planningRouter } from './routes/planning';
 import { archiveRecommendations, planningContext } from './services/PlanningService';
 import { sendDailySms } from './services/PlanningSms';
+import { accountSms, harvestReminderSms, smsConnectionTestMessage } from './services/SmsTemplates';
 import { fishpenSmsRouter } from './routes/fishpenSms';
 import { sensorSmsMeasurements } from './services/FishpenSms';
 import { drainIncidentSms, queueIncidentSms } from './services/IncidentSms';
@@ -264,7 +266,7 @@ function formatAlertSms(reading: Record<string, unknown>, alerts: AlertPayload[]
   const critical = alerts.find((alert) => alert.level === "critical") || alerts[0];
   const title = critical?.title || "Water Quality Alert";
   return [
-    `PondSense ALERT: ${title}`,
+    `${farmerBrand.name} ALERT: ${title}`,
     `Status: ${normalizeStatus(reading.status)}`,
     `pH ${reading.ph}, Temp ${reading.temperature}C, Turb ${reading.turbidity} NTU, DO ${reading.dissolvedOxygen}`,
     critical?.message || "Please check the pond immediately."
@@ -320,12 +322,7 @@ async function logReadingAlerts(readingId: number, userId: number, alerts: Array
 
 async function sendAccountSms(user: SmsRecipient, action: "register" | "login") {
   if (!user.phone) return { ok: false, configured: isSmsConfigured(), message: "No phone number." };
-  const greeting = user.fullName ? `Hi ${user.fullName}` : "Hi farmer";
-  const message =
-    action === "register"
-      ? `${greeting}, your PondSense of Us account has been created. You will receive alerts for critical pond conditions.`
-      : `${greeting}, login detected on PondSense of Us.`;
-  return sendSms(user.phone, message);
+  return sendSms(user.phone, accountSms(user.fullName, action));
 }
 
 app.all('/api/register', (_req, res) => res.status(410).json({ message: 'Public registration is disabled. Contact the administrator for an owner account.' }));
@@ -1050,7 +1047,7 @@ app.post("/api/sms/test", async (req, res) => {
 
   const result = await sendSms(
     phone,
-    "PondSense of Us test alert: iProgSMS connection is working. This is a system test only."
+    smsConnectionTestMessage
   );
   const status = result.ok ? 200 : result.configured ? 502 : 503;
   res.status(status).json(result);
@@ -1318,8 +1315,7 @@ async function sendDueHarvestReminders() {
       `INSERT IGNORE INTO harvest_reminder_log (batch_id, reminder_day, target_date, sms_status)
        VALUES (?, ?, ?, 'failed')`, [row.id, day, row.target_harvest_date]);
     if (!claim.affectedRows) continue;
-    const timing = day < 0 ? 'overdue' : day === 0 ? "today" : `in ${day} day${day === 1 ? "" : "s"}`;
-    const message = `PondSense: Planned harvest for ${row.species}${row.fishpen_name ? ` at ${row.fishpen_name}` : ""} is ${timing}. Inspect fish health and water conditions before deciding to harvest.`;
+    const message = harvestReminderSms(row.species, row.fishpen_name ?? null, day);
     const result = await sendDailySms(pool, Number(row.owner_user_id), String(row.phone), message, 'harvest');
     if (result.ok) await pool.execute("UPDATE harvest_reminder_log SET sms_status = 'sent' WHERE batch_id = ? AND reminder_day = ? AND target_date = ?", [row.id, day, row.target_harvest_date]);
     else console.warn(`Harvest SMS failed for batch ${row.id}: ${result.message}`);
