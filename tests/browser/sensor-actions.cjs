@@ -99,14 +99,16 @@ async function main() {
       await page.goto(url);
       await turbidity.getByText('~22.50 NTU', { exact: true }).waitFor();
       await turbidity.getByText('Provisional: Safe', { exact: true }).waitFor();
-      await turbidity.getByText('Estimated · Live', { exact: true }).waitFor();
-      assert.doesNotMatch(await turbidity.innerText(), /reference/i);
+      await turbidity.getByText('Live', { exact: true }).waitFor();
+      assert.doesNotMatch(await turbidity.innerText(), /reference|estimated/i);
       assert.equal(await comparison.getByRole('heading', { level: 3 }).count(), 0);
       await analyze.focus();
       await page.keyboard.press('Enter');
       await comparison.getByText('Preliminary match', { exact: true }).waitFor();
       await comparison.getByRole('progressbar', { name: 'Bangus (Milkfish): 100% in-range match' }).waitFor();
-      await comparison.getByText(/Missing: Dissolved Oxygen, Turbidity/).waitFor();
+      await comparison.getByText(/2\/4 parameters used · Missing: Dissolved Oxygen ·/).waitFor();
+      await comparison.getByText('~22.50 NTU', { exact: true }).waitFor();
+      await comparison.getByText('Not scored', { exact: true }).waitFor();
       await comparison.getByText(/Tied top matches/).waitFor();
       assert.equal(await page.getByText('Voltage-to-NTU calculator', { exact: true }).count(), 0);
       await noOverflow();
@@ -140,7 +142,7 @@ async function main() {
     scenario = 'calibrated-safe';
     await page.goto(url);
     await turbidity.getByText('~50.00 NTU', { exact: true }).waitFor();
-    await turbidity.getByText('Estimated · Live', { exact: true }).waitFor();
+    await turbidity.getByText('Live', { exact: true }).waitFor();
     await turbidity.getByText('Provisional: Safe', { exact: true }).waitFor();
     scenario = 'calibrated-warning';
     await page.goto(url);
@@ -156,7 +158,7 @@ async function main() {
       assert.equal(await section.getByRole('article').count(), 0);
       if (scenario === 'stale') {
         await turbidity.getByText('~61.79 NTU', { exact: true }).waitFor();
-        await turbidity.getByText('Estimated · Stale', { exact: true }).waitFor();
+        await turbidity.getByText('Stale', { exact: true }).waitFor();
         await turbidity.getByText('Not assessed', { exact: true }).waitFor();
         assert.equal(await turbidity.getByText(/^Provisional:/).count(), 0);
         await comparison.getByText('Waiting for fresh sensor readings.').waitFor();

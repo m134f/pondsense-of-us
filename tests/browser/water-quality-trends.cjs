@@ -108,22 +108,26 @@ async function main() {
     const partialTurbidity = page.getByRole('article', { name: 'Turbidity' });
     await text(partialTurbidity, '~110.00 NTU');
     await text(partialTurbidity, 'Provisional: Critical');
-    await text(partialTurbidity, 'Estimated · Live');
+    await text(partialTurbidity, 'Live');
     assert.notEqual(await page.locator('.dashboard-condition').getAttribute('data-tone'), 'critical');
     await analyze.click();
     await text(fish, 'Preliminary match');
-    await fish.getByText(/Missing: Dissolved Oxygen, Turbidity/).waitFor();
+    await fish.getByText(/2\/4 parameters used · Missing: Dissolved Oxygen ·/).waitFor();
+    await text(fish, '~110.00 NTU');
+    await text(fish, 'Provisional: Critical');
+    await text(fish, 'Not scored');
     assert.ok(await fish.getByRole('progressbar').count() >= 2);
     await page.waitForFunction(() => [...document.querySelectorAll('.dashboard-fish-list img')].every(img => img.complete && img.naturalWidth > 0));
     assert.ok(await noOverflow());
     fixture = 'full';
     await go();
     const turbidity = page.getByRole('article', { name: 'Turbidity' });
-    await text(turbidity, 'Estimated · Live');
+    await text(turbidity, 'Live');
     await text(turbidity, 'Provisional: Safe');
     await analyze.click();
     await text(fish, 'Preliminary match');
-    await fish.getByText(/3\/4 parameters measured · Missing: Turbidity/).waitFor();
+    await fish.getByText(/3\/4 parameters used/).waitFor();
+    await text(fish, '~30.00 NTU');
     fixture = 'critical';
     await go();
     await text(fish, 'No recommendation');
@@ -140,7 +144,10 @@ async function main() {
       await trend.getByText('View readings', { exact: true }).click();
       await text(trend.getByRole('table'), `~${ntu.toFixed(2)} NTU · Estimated · Provisional: ${status}`);
       await analyze.click();
-      await fish.getByText(/3\/4 parameters measured · Missing: Turbidity/).waitFor();
+      await fish.getByText(/3\/4 parameters used/).waitFor();
+      await text(fish, `~${ntu.toFixed(2)} NTU`);
+      await text(fish, `Provisional: ${status}`);
+      await text(fish, 'Not scored');
     }
     fixture = 'out-of-range';
     for (const [width, observed] of [[320, true], [390, false]]) {
@@ -161,9 +168,9 @@ async function main() {
         const visible = await phone.locator('body').innerText();
         throw new Error(`Mobile ${width}px: ${error.message}\nPage errors: ${errors.join('; ')}\n${visible.slice(0, 300)}`);
       });
-      await mobileTurbidity.getByText(/^Estimated · (Live|Stale)$/).waitFor();
+      await mobileTurbidity.getByText(/^(Live|Stale)$/).waitFor();
       if (observed) await text(mobileTurbidity, 'Provisional: Warning');
-      assert.doesNotMatch(await mobileTurbidity.innerText(), /calibrated|reference/i);
+      assert.doesNotMatch(await mobileTurbidity.innerText(), /calibrated|reference|estimated/i);
       assert.equal(await mobileTrend.getByText(/No calibrated/).count(), 0);
       const svg = mobileTrend.locator('svg.recharts-surface[tabindex="0"]');
       await svg.scrollIntoViewIfNeeded();

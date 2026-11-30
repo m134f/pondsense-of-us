@@ -85,13 +85,14 @@ void sendTelemetry(int rawValue, float voltage) {
   http.addHeader("X-API-Key", SENSOR_API_KEY);
 
   const String body = "{\"waterContactConfirmed\":true,\"rawValue\":" + String(rawValue) + ",\"voltage\":" + String(voltage, 3) + "}";
+  showLine(3, "Sending...");
   const int statusCode = http.POST(body);
   JsonDocument confirmation;
   const bool validResponse = deserializeJson(confirmation, http.getString()) == DeserializationError::Ok;
 
   if (statusCode == 201 && validResponse && confirmation["saved"] == true &&
       confirmation["assigned"] == true && confirmation["telemetryId"].as<int>() > 0) {
-    showLine(3, "Website updated");
+    showLine(3, "Sent");
   } else if (statusCode == 401) {
     showLine(3, "Key invalid (401)");
   } else if (statusCode == 409) {
@@ -145,7 +146,7 @@ void loop() {
     showLine(1, "T: " + turbidityText);
     Serial.println("Turbidity: " + turbidityText + " | " + provisionalTurbidity(estimatedNtu));
   }
-  showLine(2, provisionalTurbidity(estimatedNtu));
+  showLine(2, "");
 
   if (WiFi.status() != WL_CONNECTED) {
     showLine(3, "WiFi disconnected");

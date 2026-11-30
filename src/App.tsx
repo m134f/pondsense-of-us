@@ -1417,17 +1417,25 @@ function SensorFishComparison({ telemetry, live, fish, rule, lang }: {
   const statuses = monitoringStatuses(values, rule);
   const critical = live ? suitabilityParameters.filter(key => statuses[key] === 'critical') : [];
   const canAnalyze = live && telemetry !== null && profiles.length > 0 && Object.values(values).some(value => value !== null);
-  const [snapshot, setSnapshot] = useState<{ data: ReturnType<typeof analyzeSensorSuitability>; time: string; id: number } | null>(null);
+  const [snapshot, setSnapshot] = useState<{
+    data: ReturnType<typeof analyzeSensorSuitability>; turbidity: ReturnType<typeof sensorTurbidityDisplay>; time: string; id: number;
+  } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   useEffect(() => { if (!live || critical.length) setSnapshot(null); }, [live, critical.length]);
   const result = live && !critical.length && !snapshot?.data.critical.length ? snapshot?.data : null;
+  const provisionalTurbidity = result && result.missing.includes('turbidity') ? snapshot?.turbidity : null;
+  const missing = result?.missing.filter(key => key !== 'turbidity' || provisionalTurbidity?.value == null) ?? [];
   const matches = result?.matches ?? [];
   const detail = matches.find(row => row.fish.id === selected) ?? matches[0];
   const tied = matches.filter(row => row.rank === 1).length > 1;
   const fullMatch = matches[0] && matches[0].matches.length === result?.measured;
   const analyze = () => {
     if (!canAnalyze || !telemetry) return;
-    setSnapshot({ data: analyzeSensorSuitability(profiles, values, rule), time: telemetry.sampledAt ?? telemetry.recordedAt, id: telemetry.id });
+    setSnapshot({
+      data: analyzeSensorSuitability(profiles, values, rule),
+      turbidity: sensorTurbidityDisplay(telemetry.turbidityNtu, telemetry.voltage, telemetry.turbidityEstimated),
+      time: telemetry.sampledAt ?? telemetry.recordedAt, id: telemetry.id
+    });
     setSelected(null);
   };
 
@@ -1451,8 +1459,8 @@ function SensorFishComparison({ telemetry, live, fish, rule, lang }: {
           : !fullMatch ? (tl ? 'Walang ganap na tugma' : 'No full match')
             : result.missing.length ? (tl ? 'Paunang tugma' : 'Preliminary match')
               : tied ? (tl ? 'Tabla ang nanguna' : 'Tied best match') : (tl ? 'Pinakamalapit sa nasukat' : 'Best match for measured conditions')}</strong>
-        <span>{result.measured}/{suitabilityParameters.length} {tl ? 'parameter na nasukat' : 'parameters measured'}
-          {result.missing.length > 0 && ` · ${tl ? 'Kulang' : 'Missing'}: ${result.missing.map(key => monitorLabels[key][lang]).join(', ')}`}
+        <span>{result.measured}/{suitabilityParameters.length} {tl ? 'parameter na ginamit' : 'parameters used'}
+          {missing.length > 0 && ` · ${tl ? 'Kulang' : 'Missing'}: ${missing.map(key => monitorLabels[key][lang]).join(', ')}`}
           {tied && result.missing.length > 0 && (tl ? ' · Tabla ang nanguna' : ' · Tied top matches')}</span>
       </div>
       {detail && <div className="dashboard-fish-grid">
@@ -1474,6 +1482,12 @@ function SensorFishComparison({ telemetry, live, fish, rule, lang }: {
             {suitabilityParameters.map(key => {
               const info = monitorLabels[key];
               const check = detail.checks.find(item => item.key === key);
+              if (key === 'turbidity' && provisionalTurbidity?.value != null) return <div key={key}>
+                <dt><info.Icon size={16} aria-hidden="true" />{info[lang]}</dt>
+                <dd><strong>~{provisionalTurbidity.value.toFixed(info.decimals)}{info.unit}</strong>
+                  <small>{tl ? 'Paunang' : 'Provisional'}: {turbidityStatusLabel(provisionalTurbidity.status, tl)}</small></dd>
+                <dd data-fit="missing">{tl ? 'Hindi kasama sa score' : 'Not scored'}</dd>
+              </div>;
               const label = !check ? (tl ? 'Walang sukat' : 'Not measured')
                 : check.result === 'within' ? (tl ? 'Pasok' : 'In range')
                   : check.result === 'below' ? (tl ? 'Mababa' : 'Below range') : (tl ? 'Mataas' : 'Above range');
@@ -1531,13 +1545,15 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
         const displayPreview = isTurbidity && live ? turbidity.status : null;
         return <article key={key} className="dashboard-metric" aria-label={info[lang]}>
           <h2 data-metric={key}><info.Icon size={19} aria-hidden="true" />{info[lang]}</h2>
-          <strong>{output}{value !== null && <small>{info.unit}</small>}</strong>
+          <strong title={isTurbidity && value !== null ? (tl ? 'Tantyang NTU mula sa sensor' : 'Approximate sensor NTU') : undefined}>
+            {output}{value !== null && <small>{info.unit}</small>}
+          </strong>
           {status ? <span className={measurementBadge(status)}>{shortStatusText(status, lang)}</span>
             : displayPreview ? <span className={measurementBadge(displayPreview)}>{tl ? 'Paunang' : 'Provisional'}: {turbidityStatusLabel(displayPreview, tl)}</span>
               : <span className="dashboard-metric-neutral">{output === '\u2014'
                 ? (tl ? 'Walang valid na sukat' : 'No valid reading') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
           {isTurbidity && value !== null && <span className="dashboard-metric-neutral">
-            {tl ? 'Tantya' : 'Estimated'} · {freshness}
+            {freshness}
           </span>}
         </article>;
       })}

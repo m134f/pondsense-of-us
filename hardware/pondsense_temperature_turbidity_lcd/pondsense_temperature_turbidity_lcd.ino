@@ -188,7 +188,7 @@ String syncAssignment() {
   return id;
 }
 
-bool sendTelemetry(const String& body, int turbidityHundredths) {
+bool sendTelemetry(const String& body) {
   if (WiFi.status() != WL_CONNECTED) {
     showLine(3, "WiFi offline");
     return false;
@@ -209,7 +209,7 @@ bool sendTelemetry(const String& body, int turbidityHundredths) {
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-API-Key", SENSOR_API_KEY);
 
-  showLine(3, "Server: Sending...");
+  showLine(3, "Sending...");
   int statusCode = http.POST(body);
   String response = statusCode > 0 ? http.getString() : "";
   Serial.printf("Sensor upload HTTP status: %d (%s)\n", statusCode, http.errorToString(statusCode).c_str());
@@ -229,7 +229,7 @@ bool sendTelemetry(const String& body, int turbidityHundredths) {
         sample["sampledAt"] | "--", numberOrMissing(sample["ph"]).c_str(),
         numberOrMissing(sample["temperatureC"]).c_str(), sample["voltage"].as<double>());
     }
-    showLine(3, provisionalTurbidity(turbidityHundredths));
+    showLine(3, "Sent");
   } else if (statusCode == 401) {
     showLine(3, "Server: Key invalid");
   } else if (statusCode == 409) {
@@ -322,7 +322,7 @@ void loop() {
 
   if (!assignment.isEmpty()) {
     // This sketch has no persistent queue. A failed or rejected sample is not retried with a different assignment.
-    sendTelemetry(makeSample(rawValue, voltage, temperatureC, phVoltage, ph, sampledAt, assignment), estimatedNtu);
+    sendTelemetry(makeSample(rawValue, voltage, temperatureC, phVoltage, ph, sampledAt, assignment));
   } else if (WiFi.status() != WL_CONNECTED) showLine(3, "WiFi offline");
   else if (sampledAt < 1700000000) showLine(3, "Waiting for clock");
   delay(500);
