@@ -1,5 +1,5 @@
 import { chartValue, classCGuidelines } from './waterGuidelines';
-import { serialReferenceNtu } from './turbidityOutput';
+import { sensorTurbidityDisplay } from './turbidityOutput';
 
 export const trendParameters = ['ph', 'dissolvedOxygen', 'temperature', 'turbidity'] as const;
 export type TrendParameter = typeof trendParameters[number];
@@ -55,10 +55,9 @@ export function makeTrendSeries(points: ReturnType<typeof filterTrendReadings>['
   let previousValid: { time: number; id: number; assignmentId?: string | null; reference: boolean } | null = null;
   const rows = points.map(([time, reading]) => {
     const raw = parameter === 'temperature' ? reading.temperatureC : parameter === 'turbidity' ? reading.turbidityNtu : reading[parameter];
-    const measured = chartValue(parameter, raw, parameter === 'turbidity' && reading.turbidityEstimated === true);
-    const fallback = parameter === 'turbidity' && measured === null ? serialReferenceNtu(reading.voltage) : null;
-    const reference = fallback !== null;
-    const value = measured ?? fallback;
+    const turbidity = parameter === 'turbidity' ? sensorTurbidityDisplay(raw, reading.voltage, reading.turbidityEstimated) : null;
+    const reference = turbidity?.fromVoltage ?? false;
+    const value = turbidity ? turbidity.value : chartValue(parameter, raw);
     if (value === null) {
       previousValid = null;
       return { time, value, segment: null, reference };

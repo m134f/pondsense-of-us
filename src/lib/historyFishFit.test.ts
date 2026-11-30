@@ -21,6 +21,11 @@ test('estimated turbidity does not count as a verified measurement', () => {
   assert.equal(result?.fit, '1/1');
 });
 
+test('stored sensor NTU is excluded but manual measured NTU still counts', () => {
+  assert.equal(historyFishFit(row({ inputMode: 'sensor', ph: 7, turbidity: 30 }), fishDatabase)?.fit, '1/1');
+  assert.equal(historyFishFit(row({ inputMode: 'manual', ph: 7, turbidity: 30 }), fishDatabase)?.fit, '2/2');
+});
+
 test('no measured values produce no fish fit', () => {
   assert.equal(historyFishFit(row({}), fishDatabase), null);
 });

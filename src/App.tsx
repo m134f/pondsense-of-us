@@ -3,8 +3,8 @@ import { confirmAction, showErrorToast, showSuccessToast, showWarningToast } fro
 import { historyRecordDay, historyTimestamp, manilaDay, resolveHistoryRange, type HistoryPeriod } from './lib/historyDates';
 import { upsertRecentHistoryRecord } from './lib/historyRecords';
 import { sensorTurbidityValue, compareSensorSamples, sensorConnectionState } from './lib/sensorDisplay';
-import { serialReferenceNtu, turbidityOutput } from './lib/turbidityOutput';
-import { classifyTurbidity, parseTurbidityThresholds, turbidityStatusLabel, type TurbidityAlertRule } from './lib/turbidityAlert';
+import { estimatedTurbidityLabel, sensorTurbidityDisplay, turbidityOutput } from './lib/turbidityOutput';
+import { proposedTurbidityRule, turbidityStatusLabel, type TurbidityAlertRule } from './lib/turbidityAlert';
 import { SessionLoading } from './components/SessionLoading';
 import { apiErrorMessage } from './lib/apiError';
 import { OwnerLogin, OwnerPasswordChange, OwnerPasswordForm, sessionOwner, type OwnerSession } from './components/OwnerAuthentication';
@@ -46,7 +46,7 @@ import {
 import { activeSpecies, fishDatabase } from "./data/fish";
 import { analyzeWaterQuality, detectRisks, feedingAdvice } from "./lib/decisionEngine";
 import { rankPartialFish } from "./lib/partialFish";
-import { historyFishFit } from "./lib/historyFishFit";
+import { historyAssessmentTurbidity, historyFishFit } from "./lib/historyFishFit";
 import { daysUntilHarvest, harvestStock, harvestReminderDue, harvestStage, recentMortality, csvCell } from "./lib/harvest";
 import { RecommendedActions, type WaterContext } from "./components/RecommendedActions";
 import { FishpenSmsSettings, manualSmsPenKey } from "./components/FishpenSmsSettings";
@@ -444,17 +444,17 @@ function overallStatus(params: { [K in keyof WaterParams]: number | null }): Ale
 }
 
 function historyStatus(row: SessionRecord) {
-  return measuredStatus({ ...row, turbidity: chartValue('turbidity', row.turbidity, row.turbidityEstimated) });
+  return measuredStatus({ ...row, turbidity: historyAssessmentTurbidity(row) });
 }
 
 function isPartialSession(row: SessionRecord) {
   return parameterMeta.some(meta => meta.key === 'turbidity'
-      ? chartValue('turbidity', row.turbidity, row.turbidityEstimated) === null
+      ? historyAssessmentTurbidity(row) === null
       : row[meta.key] == null);
 }
 
 function historyFishDisplay(row: SessionRecord, fishDb: FishSpecies[], lang: Lang) {
-  if (row.bestFish || row.score != null) return { fish: row.bestFish || '--', score: row.score == null ? '--' : `${row.score}%`, note: null };
+  if (row.inputMode === 'manual' && (row.bestFish || row.score != null)) return { fish: row.bestFish || '--', score: row.score == null ? '--' : `${row.score}%`, note: null };
   if (historyStatus(row) === 'critical') return { fish: lang === 'tl' ? 'Walang rekomendasyon' : 'No recommendation', score: '--', note: null };
   const fit = historyFishFit(row, fishDb);
   const match = isPartialSession(row) ? (lang === 'tl' ? 'Paunang tugma' : 'Preliminary match') : (lang === 'tl' ? 'Tugma sa mga sukat' : 'Measured match');
@@ -1002,7 +1002,7 @@ export default function App() {
         row.ph,
         row.temperature,
         row.dissolvedOxygen,
-        chartValue('turbidity', row.turbidity, row.turbidityEstimated),
+        historyAssessmentTurbidity(row),
         historyFishDisplay(row, fishDb, 'en').fish,
         historyFishDisplay(row, fishDb, 'en').score,
         historyStatus(row),
@@ -1238,22 +1238,6 @@ function AnalysisPage({
   const [showParameterDetails, setShowParameterDetails] = useState(false);
   const [showAllActions, setShowAllActions] = useState(false);
   const sensorFresh = sensorState === 'ready' && sensorConnectionState(sensorTelemetry, now) === "live";
-  const [turbidityRule, setTurbidityRule] = useState<TurbidityAlertRule | null>(null);
-  useEffect(() => {
-    if (showManual) return;
-    let request: AbortController | undefined;
-    const refresh = async () => {
-      request?.abort();
-      const controller = request = new AbortController();
-      const { data } = await apiJson<{ rule: TurbidityAlertRule }>('/api/turbidity-alert-rule', { signal: controller.signal });
-      const thresholds = parseTurbidityThresholds(data?.rule);
-      if (!controller.signal.aborted) setTurbidityRule(thresholds
-        ? { ...thresholds, approval: data?.rule.approval === 'approved' ? 'approved' : 'pending' } : null);
-    };
-    void refresh();
-    window.addEventListener('focus', refresh);
-    return () => { request?.abort(); window.removeEventListener('focus', refresh); };
-  }, [showManual]);
   const [manualResult, setManualResult] = useState<{ id: string; values: Partial<WaterParams> } | null>(null);
   const partialManual = manualResult?.values ?? null;
   const showManualResults = hasAnalyzed && scores.length > 0 && showManual && !partialManual;
@@ -1278,11 +1262,11 @@ function AnalysisPage({
         </div>
       </div>
       {!showManual && <>
-        <LiveMonitoringOverview telemetry={sensorTelemetry} requestState={sensorState} hardwareAssigned={hardwareAssigned} rule={turbidityRule} lang={lang} now={now} onManual={() => onModeChange(true)} />
+        <LiveMonitoringOverview telemetry={sensorTelemetry} requestState={sensorState} hardwareAssigned={hardwareAssigned} lang={lang} now={now} onManual={() => onModeChange(true)} />
         <WaterQualityTrends readings={sensorTrend} state={trendState} now={now} lang={lang} onRetry={retryTrend}
           connection={sensorState === 'loading' ? 'checking' : sensorState === 'error' ? 'unverified' : !sensorTelemetry ? 'no-upload' : sensorConnectionState(sensorTelemetry, now)} />
         <SensorFishComparison key={`${ownerId}:${sensorTelemetry?.assignmentId ?? sensorTelemetry?.deviceId ?? 'none'}`}
-          telemetry={sensorTelemetry} live={sensorFresh} fish={fishDb} rule={turbidityRule} lang={lang} />
+          telemetry={sensorTelemetry} live={sensorFresh} fish={fishDb} rule={proposedTurbidityRule} lang={lang} />
       </>}
       {showManual && <aside className="analysis-inputs space-y-4">
         <ManualWaterForm lang={lang} fish={fishDb} onAnalyze={submitManual} />
@@ -1510,14 +1494,14 @@ function SensorFishComparison({ telemetry, live, fish, rule, lang }: {
   </section>;
 }
 
-function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, rule, lang, now, onManual }: {
+function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lang, now, onManual }: {
   telemetry: SensorTelemetry | null; requestState: RequestState; hardwareAssigned?: boolean;
-  rule: TurbidityAlertRule | null; lang: Lang; now: number; onManual: () => void;
+  lang: Lang; now: number; onManual: () => void;
 }) {
   const tl = lang === 'tl';
   const live = requestState === 'ready' && sensorConnectionState(telemetry, now) === 'live';
   const values = monitoringValues(telemetry);
-  const statuses = monitoringStatuses(values, rule);
+  const statuses = monitoringStatuses(values, proposedTurbidityRule);
   const assessed = Object.values(statuses).filter(status => status !== null);
   const tone = !live || !assessed.length ? 'neutral' : assessed.includes('critical') ? 'critical' : assessed.includes('warning') ? 'warning' : 'safe';
   const overall = tone === 'neutral' ? (tl ? 'Walang live na pagtatasa' : 'No live assessment') : shortStatusText(tone, lang);
@@ -1529,9 +1513,7 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, rul
     : hardwareAssigned === false ? (tl ? 'Walang nakatalagang ESP32' : 'No monitoring device is currently assigned to your fishpen.')
       : telemetry ? (online ? 'Online' : 'Offline') : (tl ? 'Wala pang upload' : 'No upload yet');
   const sampleTime = telemetry ? Date.parse(telemetry.sampledAt ?? telemetry.recordedAt) : NaN;
-  const preview = live ? classifyTurbidity(values.turbidity, 'verified', rule, 'preview') : null;
-  const referenceNtu = values.turbidity === null ? serialReferenceNtu(telemetry?.voltage) : null;
-  const referenceStatus = live ? classifyTurbidity(referenceNtu, 'uncalibrated', rule, 'preview') : null;
+  const turbidity = sensorTurbidityDisplay(telemetry?.turbidityNtu, telemetry?.voltage, telemetry?.turbidityEstimated);
   const freshness = live ? 'Live' : tl ? 'Lumang sukat' : 'Stale';
   const Condition = tone === 'safe' ? Check : tone === 'neutral' ? Activity : AlertTriangle;
   return <section className="dashboard-monitor" aria-label={tl ? 'Kasalukuyang mga sukat' : 'Current measurements'}>
@@ -1542,23 +1524,20 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, rul
       </div>
       {suitabilityParameters.map(key => {
         const info = monitorLabels[key];
-        const value = values[key];
         const isTurbidity = key === 'turbidity';
-        const reference = isTurbidity ? referenceNtu : null;
-        const output = value !== null ? value.toFixed(info.decimals) : reference !== null ? `~${reference.toFixed(info.decimals)}`
-          : isTurbidity ? turbidityOutput(null, telemetry?.voltage, telemetry?.rawValue) : '\u2014';
+        const value = isTurbidity ? turbidity.value : values[key];
+        const output = value === null ? '\u2014' : `${isTurbidity ? '~' : ''}${value.toFixed(info.decimals)}`;
         const status = live ? statuses[key] : null;
-        const displayPreview = isTurbidity && !status ? (reference !== null ? referenceStatus : preview) : null;
-        const previewLabel = reference !== null ? (tl ? 'Sanggunian' : 'Reference') : (tl ? 'Paunang' : 'Provisional');
+        const displayPreview = isTurbidity && live ? turbidity.status : null;
         return <article key={key} className="dashboard-metric" aria-label={info[lang]}>
           <h2 data-metric={key}><info.Icon size={19} aria-hidden="true" />{info[lang]}</h2>
-          <strong>{output}{(value !== null || reference !== null) && <small>{info.unit}</small>}</strong>
+          <strong>{output}{value !== null && <small>{info.unit}</small>}</strong>
           {status ? <span className={measurementBadge(status)}>{shortStatusText(status, lang)}</span>
-            : displayPreview ? <span className={measurementBadge(displayPreview)}>{previewLabel}: {turbidityStatusLabel(displayPreview, tl)}</span>
+            : displayPreview ? <span className={measurementBadge(displayPreview)}>{tl ? 'Paunang' : 'Provisional'}: {turbidityStatusLabel(displayPreview, tl)}</span>
               : <span className="dashboard-metric-neutral">{output === '\u2014'
                 ? (tl ? 'Walang valid na sukat' : 'No valid reading') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
-          {isTurbidity && (value !== null || reference !== null) && <span className="dashboard-metric-neutral">
-            {value !== null ? 'Calibrated' : tl ? 'Sanggunian ng ESP32' : 'ESP32 reference'} · {freshness}
+          {isTurbidity && value !== null && <span className="dashboard-metric-neutral">
+            {tl ? 'Tantya' : 'Estimated'} · {freshness}
           </span>}
         </article>;
       })}
@@ -2189,7 +2168,7 @@ function DashboardTrends({
   const data = chartData.map(row => ({ ...row,
     ph: chartValue('ph', row.ph), temperature: chartValue('temperature', row.temperature),
     dissolvedOxygen: chartValue('dissolvedOxygen', row.dissolvedOxygen),
-    turbidity: chartValue('turbidity', row.turbidity, Boolean(row.turbidityEstimated))
+    turbidity: historyAssessmentTurbidity(row)
   }));
   const trendCards = [
     { key: "ph", label: "pH", color: "#0d9488", domain: [4, 11] },
@@ -2248,6 +2227,10 @@ function DashboardTrends({
 }
 
 function historyTurbidityText(row: SessionRecord) {
+  if (row.inputMode === 'sensor') {
+    const { value } = sensorTurbidityDisplay(row.turbidity, row.turbidityVoltage, row.turbidityEstimated);
+    return value === null ? '\u2014' : estimatedTurbidityLabel(value);
+  }
   return turbidityOutput(row.turbidity, row.turbidityVoltage, row.turbidityRaw, row.turbidityEstimated);
 }
 

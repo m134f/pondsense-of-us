@@ -28,6 +28,22 @@ test('invalid, unverified and stale sensor readings cannot trigger; replay and g
   assert.deepEqual(advanceIncident(first.state, sample(base + 61_000, { ph: 5 })!)!.state.confirmed, []);
 });
 
+test('fresh turbidity cannot enter automatic incident state even when a device claims verification', () => {
+  let state = emptyIncidentState();
+  for (const [index, turbidity] of [55, 55.01, 100, 100.01, 150, 150].entries()) {
+    const at = base + index * 5000;
+    const snapshot = sensorSnapshot(sensorSmsMeasurements({ ph: 7, turbidity }, {
+      sampledAt: new Date(at).toISOString(), verifiedParameters: ['ph', 'turbidity'], probeSubmerged: true
+    }), at)!;
+    assert.deepEqual(snapshot.valid, ['ph']);
+    assert.deepEqual(snapshot.critical, []);
+    const next = advanceIncident(state, snapshot)!;
+    assert.deepEqual(next.newlyConfirmed, []);
+    state = next.state;
+  }
+  assert.deepEqual(state.everCritical, []);
+});
+
 test('simultaneous critical parameters combine and new critical condition requires confirmation', () => {
   const first = advanceIncident(emptyIncidentState(), sample(base, { ph: 5 })!)!;
   const second = advanceIncident(first.state, sample(base + 10_000, { ph: 5 })!)!;

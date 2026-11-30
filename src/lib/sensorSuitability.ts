@@ -3,6 +3,7 @@ import { parameterStatus } from './measurementStatus';
 import { rankPartialFish } from './partialFish';
 import { classifyTurbidity, type TurbidityAlertRule } from './turbidityAlert';
 import { chartValue } from './waterGuidelines';
+import { sensorTurbidityValue } from './sensorDisplay';
 
 export const suitabilityParameters = ['ph', 'temperature', 'dissolvedOxygen', 'turbidity'] as const;
 type Parameter = typeof suitabilityParameters[number];
@@ -13,7 +14,7 @@ export function monitoringValues(sample?: Snapshot | null) {
     ph: chartValue('ph', sample?.ph),
     temperature: chartValue('temperature', sample?.temperatureC),
     dissolvedOxygen: chartValue('dissolvedOxygen', sample?.dissolvedOxygen),
-    turbidity: chartValue('turbidity', sample?.turbidityNtu, sample?.turbidityEstimated)
+    turbidity: sample ? sensorTurbidityValue(sample) : null
   };
 }
 

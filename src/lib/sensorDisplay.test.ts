@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareSensorSamples, sensorConnectionState, sensorTurbidityValue } from './sensorDisplay';
 
-test('calibrated NTU is never capped by a presentation limit', () => {
-  for (const value of [0, 133.25, 500, 750.5, 1000]) assert.equal(sensorTurbidityValue({ turbidityNtu: value }), value);
+test('legacy numeric sensor NTU cannot be used as calibrated input during review', () => {
+  for (const value of [0, 55, 100, 133.25, 1000]) assert.equal(sensorTurbidityValue({ turbidityNtu: value }), null);
 });
 
 test('freshness uses sample and receipt times; no timestamp is not a live measurement', () => {

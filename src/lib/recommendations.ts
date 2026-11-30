@@ -1,5 +1,5 @@
 import type { WaterParams } from '../types';
-import { classifyTurbidity, proposedTurbidityRule, turbidityAlertCopy } from './turbidityAlert';
+import { turbidityAlertCopy } from './turbidityAlert';
 
 export const parameters = ['ph', 'temperature', 'dissolvedOxygen', 'turbidity'] as const;
 export type Parameter = typeof parameters[number];
@@ -33,9 +33,8 @@ export function recommend(measurements: Measurements, ranges: Thresholds, now = 
     if (!Number.isFinite(age) || age < -5000 || age > measurementMaxAge[m!.source]) return { ...result, state: 'stale', rule: 'freshness-v1' };
     if (m?.estimated) return { ...result, state: 'unverified', rule: 'calibration-required-v1' };
     if (parameter === 'turbidity') {
-      const state = classifyTurbidity(value, 'verified', proposedTurbidityRule);
-      return state === null ? { ...result, range: [0, 1000], state: 'not-assessed', rule: 'turbidity-approval-pending-v1' } :
-        { ...result, range: [0, proposedTurbidityRule.criticalAbove], state, priority: state === 'safe' ? 'NORMAL' : state === 'warning' ? 'ACTION NEEDED' : 'URGENT', rule: 'turbidity-operating-rule-v1' };
+      // Neither a numeric NTU upload nor an edited draft enables operational alerts.
+      return { ...result, range: [0, 1000], state: 'not-assessed', rule: 'turbidity-approval-pending-v1' };
     }
     const [min, max] = ranges[parameter];
     const critical = (parameter === 'ph' && (value < 6 || value > 9)) ||

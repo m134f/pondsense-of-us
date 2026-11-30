@@ -3,8 +3,8 @@ import test from 'node:test';
 import { classifyTurbidity, parseTurbidityThresholds, proposedTurbidityRule } from './turbidityAlert';
 import { measuredStatus, parameterStatus } from './measurementStatus';
 
-test('the provisional cutoff includes 25 and 100 in Warning and respects edited thresholds', () => {
-  for (const [value, expected] of [[0, 'safe'], [24.99, 'safe'], [25, 'warning'], [100, 'warning'], [100.01, 'critical']] as const) {
+test('the provisional cutoff includes 55 in Safe and 100 in Warning', () => {
+  for (const [value, expected] of [[0, 'safe'], [44.07, 'safe'], [55, 'safe'], [55.01, 'warning'], [100, 'warning'], [100.01, 'critical']] as const) {
     assert.equal(classifyTurbidity(value, 'uncalibrated', proposedTurbidityRule, 'preview'), expected);
   }
   assert.equal(classifyTurbidity(100, 'extrapolated', { warningFrom: 30, criticalAbove: 90, approval: 'pending' }, 'preview'), 'critical');

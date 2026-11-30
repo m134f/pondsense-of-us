@@ -3,7 +3,7 @@ export type TurbidityAlertRule = TurbidityThresholds & { approval: 'pending' | '
 export type TurbidityAlertStatus = 'safe' | 'warning' | 'critical';
 type MeasurementBasis = 'verified' | 'uncalibrated' | 'extrapolated' | 'missing' | 'invalid';
 
-export const proposedTurbidityRule = { warningFrom: 25, criticalAbove: 100, approval: 'pending' } as const;
+export const proposedTurbidityRule = { warningFrom: 55, criticalAbove: 100, approval: 'pending' } as const;
 
 export function parseTurbidityThresholds(input: unknown): TurbidityThresholds | null {
   if (!input || typeof input !== 'object' || !('warningFrom' in input) || !('criticalAbove' in input)) return null;
@@ -17,7 +17,7 @@ export function parseTurbidityThresholds(input: unknown): TurbidityThresholds | 
 export function classifyTurbidity(value: number | null, basis: MeasurementBasis, rule: TurbidityAlertRule | null, mode: 'operational' | 'preview' = 'operational'): TurbidityAlertStatus | null {
   if (value === null || !Number.isFinite(value) || value < 0 || value > 1000 || basis === 'missing' || basis === 'invalid' ||
     !rule || !parseTurbidityThresholds(rule) || (mode === 'operational' && (basis !== 'verified' || rule.approval !== 'approved'))) return null;
-  return value < rule.warningFrom ? 'safe' : value <= rule.criticalAbove ? 'warning' : 'critical';
+  return value <= rule.warningFrom ? 'safe' : value <= rule.criticalAbove ? 'warning' : 'critical';
 }
 
 export const turbidityAlertCopy = {

@@ -24,10 +24,6 @@ String hardwareChipId;
 constexpr int TURBIDITY_PIN = 34;
 constexpr int TEMPERATURE_PIN = 4;
 constexpr int PH_PIN = 35;
-constexpr float TURBIDITY_LOW_VOLTAGE = 2.90f;
-constexpr float TURBIDITY_LOW_NTU = 5.0f;
-constexpr float TURBIDITY_HIGH_VOLTAGE = 2.10f;
-constexpr float TURBIDITY_HIGH_NTU = 40.0f;
 constexpr float PH_CAL_VOLTAGE_4_1 = 2.29f;
 constexpr float PH_CAL_VOLTAGE_6_8 = 1.80f;
 constexpr float PH_CAL_VOLTAGE_9_1 = 1.39f;
@@ -84,10 +80,16 @@ float readTurbidityVoltage(int &rawValue) {
   return totalMillivolts / (1000.0f * SENSOR_SAMPLE_COUNT);
 }
 
-float turbidityFromCalibratedVoltage(float voltage) {
-  if (!isfinite(voltage) || voltage < TURBIDITY_HIGH_VOLTAGE || voltage > TURBIDITY_LOW_VOLTAGE) return NAN;
-  return TURBIDITY_LOW_NTU + (voltage - TURBIDITY_LOW_VOLTAGE) *
-    (TURBIDITY_HIGH_NTU - TURBIDITY_LOW_NTU) / (TURBIDITY_HIGH_VOLTAGE - TURBIDITY_LOW_VOLTAGE);
+// Existing estimate curve, not a calibration. Match the web display in whole millivolts.
+int turbidityEstimateHundredths(long millivolts) {
+  const long scaled = 105500 - 35 * millivolts;
+  return millivolts < 0 || millivolts > 3300 || scaled < 0 ? -1 : (scaled + 4) / 8;
+}
+
+const char* provisionalTurbidity(int hundredths) {
+  if (hundredths < 0) return "No turbidity reading";
+  if (hundredths <= 5500) return "Provisional Safe";
+  return hundredths <= 10000 ? "Provisional Warning" : "Provisional Critical";
 }
 
 float readTemperatureC() {
@@ -130,7 +132,7 @@ void connectWifi() {
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 }
 
-String makeSample(int rawValue, float voltage, float turbidityNtu, float temperatureC, float phVoltage, float ph, time_t sampledAt, const String& assignment) {
+String makeSample(int rawValue, float voltage, float temperatureC, float phVoltage, float ph, time_t sampledAt, const String& assignment) {
   JsonDocument payload;
   payload["chipId"] = hardwareChipId;
   payload["assignmentId"] = assignment;
@@ -149,10 +151,8 @@ String makeSample(int rawValue, float voltage, float turbidityNtu, float tempera
   JsonArray verified = payload["verifiedParameters"].to<JsonArray>();
   if (!isnan(temperatureC)) verified.add("temperature");
   if (!isnan(ph)) verified.add("ph");
-  if (!isnan(turbidityNtu)) verified.add("turbidity");
   payload["rawValue"] = rawValue;
   payload["voltage"] = voltage;
-  if (!isnan(turbidityNtu)) payload["turbidityNtu"] = turbidityNtu;
   if (isnan(temperatureC)) payload["temperatureC"] = nullptr;
   else payload["temperatureC"] = temperatureC;
   if (isnan(ph)) payload["ph"] = nullptr;
@@ -188,7 +188,7 @@ String syncAssignment() {
   return id;
 }
 
-bool sendTelemetry(const String& body) {
+bool sendTelemetry(const String& body, int turbidityHundredths) {
   if (WiFi.status() != WL_CONNECTED) {
     showLine(3, "WiFi offline");
     return false;
@@ -225,11 +225,11 @@ bool sendTelemetry(const String& body) {
       const auto numberOrMissing = [](JsonVariantConst value) {
         return value.isNull() ? String("--") : String(value.as<float>(), 2);
       };
-      Serial.printf("Saved sample %s | pH %s | temperature %s C | turbidity %s NTU\n",
+      Serial.printf("Saved sample %s | pH %s | temperature %s C | turbidity signal %.3f V\n",
         sample["sampledAt"] | "--", numberOrMissing(sample["ph"]).c_str(),
-        numberOrMissing(sample["temperatureC"]).c_str(), numberOrMissing(sample["turbidityNtu"]).c_str());
+        numberOrMissing(sample["temperatureC"]).c_str(), sample["voltage"].as<double>());
     }
-    showLine(3, "Updated device #" + String(confirmation["deviceId"].as<int>()));
+    showLine(3, provisionalTurbidity(turbidityHundredths));
   } else if (statusCode == 401) {
     showLine(3, "Server: Key invalid");
   } else if (statusCode == 409) {
@@ -290,9 +290,9 @@ void loop() {
   // Never label an already-collected sample with an assignment fetched afterward.
   const String assignment = syncAssignment();
   int rawValue = 0;
-  float voltage = readTurbidityVoltage(rawValue);
-  float turbidityNtu = turbidityFromCalibratedVoltage(voltage);
-  if (!isnan(turbidityNtu)) turbidityNtu = roundf(turbidityNtu * 100.0f) / 100.0f;
+  const long millivolts = lroundf(readTurbidityVoltage(rawValue) * 1000.0f);
+  const float voltage = millivolts / 1000.0f;
+  const int estimatedNtu = turbidityEstimateHundredths(millivolts);
   float temperatureC = roundf(readTemperatureC() * 10.0f) / 10.0f;
   float phVoltage = readPhVoltage();
   float ph = roundf(phFromCalibratedVoltage(phVoltage) * 100.0f) / 100.0f;
@@ -313,13 +313,16 @@ void loop() {
     ? (temperatureSensor.getDeviceCount() == 0 ? "T:No probe" : "T:Check probe")
     : "T:" + String(temperatureC, 1) + "C";
   showLine(1, phText + " " + tempText);
-  int estimatedNtu = roundf(constrain((1.0f - rawValue / 4095.0f) * 250.0f, 0.0f, 250.0f));
-  const String turbidityText = isnan(turbidityNtu) ? "~" + String(estimatedNtu) : String(turbidityNtu, 2);
-  showLine(2, "Turb: " + turbidityText + (isnan(turbidityNtu) ? " NTU est" : " NTU"));
+  if (estimatedNtu < 0) showLine(2, "Turb: no reading");
+  else {
+    const String turbidityText = "~" + String(estimatedNtu / 100.0f, 2) + " NTU est";
+    showLine(2, "T: " + turbidityText);
+    Serial.println("Turbidity: " + turbidityText + " | " + provisionalTurbidity(estimatedNtu));
+  }
 
   if (!assignment.isEmpty()) {
     // This sketch has no persistent queue. A failed or rejected sample is not retried with a different assignment.
-    sendTelemetry(makeSample(rawValue, voltage, turbidityNtu, temperatureC, phVoltage, ph, sampledAt, assignment));
+    sendTelemetry(makeSample(rawValue, voltage, temperatureC, phVoltage, ph, sampledAt, assignment), estimatedNtu);
   } else if (WiFi.status() != WL_CONNECTED) showLine(3, "WiFi offline");
   else if (sampledAt < 1700000000) showLine(3, "Waiting for clock");
   delay(500);

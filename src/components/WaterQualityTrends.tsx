@@ -2,11 +2,11 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, TrendingUp } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis, usePlotArea, useXAxisInverseDataSnapScale } from 'recharts';
 import { filterTrendReadings, makeTrendSeries, trendParameters, trendRanges, type TrendParameter, type TrendRange, type TrendReading } from '../lib/sensorTrends';
-import { turbidityOutput } from '../lib/turbidityOutput';
+import { estimatedTurbidityLabel } from '../lib/turbidityOutput';
 
 type Lang = 'en' | 'tl';
 type Point = ReturnType<typeof makeTrendSeries>['rows'][number];
-type PlotRow = { time: number; reading: TrendReading; values: Record<TrendParameter, Point> };
+type PlotRow = { time: number; values: Record<TrendParameter, Point> };
 type Connection = 'live' | 'stale' | 'offline' | 'checking' | 'unverified' | 'no-upload';
 
 const metadata = {
@@ -70,7 +70,7 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
     dissolvedOxygen: makeTrendSeries(points, 'dissolvedOxygen', untimedIds),
     turbidity: makeTrendSeries(points, 'turbidity', untimedIds)
   }), [points, untimedIds]);
-  const rows: PlotRow[] = points.map(([time, reading], i) => ({ time, reading, values: {
+  const rows: PlotRow[] = points.map(([time], i) => ({ time, values: {
     ph: series.ph.rows[i], temperature: series.temperature.rows[i],
     dissolvedOxygen: series.dissolvedOxygen.rows[i], turbidity: series.turbidity.rows[i]
   } }));
@@ -94,15 +94,13 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
   const tick = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Manila', ...(span >= 86_400_000
     ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit', ...(span < 300_000 ? { second: '2-digit' } : {}) }) });
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
-  const referenceLabel = tl ? 'Sanggunian ng ESP32' : 'ESP32 reference';
+  const noReading = tl ? 'Walang sukat' : 'No reading';
   const label = (row: PlotRow, key: TrendParameter) => {
     const point = row.values[key];
     if (key === 'turbidity') {
-      const sample = row.reading;
-      if (point.reference && point.value !== null) return `~${point.value.toFixed(2)} NTU · ${referenceLabel}`;
-      return turbidityOutput(sample.turbidityNtu, sample.voltage, sample.rawValue, sample.turbidityEstimated);
+      return point.value === null ? noReading : estimatedTurbidityLabel(point.value, tl);
     }
-    return point.value != null ? `${number.format(point.value)} ${metadata[key].unit}` : (tl ? 'Walang sukat' : 'No reading');
+    return point.value != null ? `${number.format(point.value)} ${metadata[key].unit}` : noReading;
   };
   const sampleDetails = (row: PlotRow) => <><strong>{stamp.format(row.time)} PHT</strong><dl>{shown.map(key => (
     <div key={key}><dt>{metadata[key][lang]}</dt><dd>{label(row, key)}</dd></div>
@@ -171,8 +169,7 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
     <div className="dashboard-trend-caption">
       <span>{tl ? `${rows.length} sample · PHT` : `${rows.length} samples · PHT`}{plotted.length > 1 && (tl ? ' · Magkakahiwalay na scale' : ' · Independent scales')}</span>
       {sampleRange && <span>{tl ? 'Oras ng mga sample' : 'Sample timestamps'}: {sampleRange} (PHT)</span>}
-      {shown.includes('turbidity') && series.turbidity.segments.some(segment => segment.reference) &&
-        <span>{tl ? 'Putol-putol na guhit: sanggunian ng ESP32' : 'Dashed turbidity trace: ESP32 reference'}</span>}
+      {plotted.includes('turbidity') && <span>{tl ? 'Tantya ang NTU ng labo' : 'Turbidity NTU is estimated'}</span>}
       {deviceMessage && <span>{deviceMessage}</span>}
       {readings.length >= 60 && <span>{tl ? 'Hanggang 60 pinakahuling tala.' : 'Up to 60 recent samples.'}</span>}
       {untimedIds.length > 0 && <span>{tl ? `${untimedIds.length} sample na walang tiyak na oras` : `${untimedIds.length} untimed samples omitted`}</span>}

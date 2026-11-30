@@ -1221,7 +1221,7 @@ app.patch('/api/admin/turbidity-alert-rule', requireAdmin, async (req: AuthReque
   }
   try {
     const rule = await saveTurbidityProposal(pool, thresholds);
-    await logAdminAction(req, 'turbidity_proposal_update', `Warning from ${rule.warningFrom} NTU; Critical above ${rule.criticalAbove} NTU; approval pending`);
+    await logAdminAction(req, 'turbidity_proposal_update', `Warning above ${rule.warningFrom} NTU; Critical above ${rule.criticalAbove} NTU; approval pending`);
     res.json({ rule });
   } catch { res.status(503).json({ message: 'Could not save the turbidity proposal.' }); }
 });

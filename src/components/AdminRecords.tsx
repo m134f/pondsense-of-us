@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Download } from 'lucide-react';
-import { turbidityOutput } from '../lib/turbidityOutput';
+import { estimatedTurbidityLabel, sensorTurbidityDisplay } from '../lib/turbidityOutput';
 import { AdminBadge, AdminLoad, AdminRefresh, AdminTable, adminTime, exportAdminCsv, useAdminResource } from './AdminControls';
 
 type Entry = Record<string, unknown>;
@@ -18,14 +18,18 @@ const contact = (row: Entry) => Number(row.water_contact_confirmed) === 1 ? 'Con
 const waterStatus = (row: Entry) => row.status === 'accepted' ? 'Provider accepted (delivery unconfirmed)' : String(row.status || 'Unknown');
 const sentStatus = (value: unknown) => value === 'sent' ? 'Provider accepted (delivery unconfirmed)' : String(value || 'Unknown');
 const analysisStatus = (row: Entry) => String(row.status || 'Not classified');
+const telemetryTurbidity = (row: Entry) => {
+  if (Number(row.water_contact_confirmed) !== 1) return missing;
+  const { value } = sensorTurbidityDisplay(readingNumber(row.turbidity_ntu), readingNumber(row.turbidity_voltage));
+  return value === null ? missing : estimatedTurbidityLabel(value);
+};
 
 const telemetry: Report = {
   label: 'ESP32 uploads', url: '/api/admin/telemetry', result: 'readings',
   note: 'Latest 250 stored uploads. Fishpen is shown only when recorded at upload.',
   fields: [text('Telemetry ID', 'id'), time('Sample time', 'sampled_at'), time('Upload time', 'recorded_at'), { label: 'Device', cell: device }, text('Farmer at upload', 'owner_name'), text('Fishpen at upload', 'fishpen_at_upload'),
     text('pH', 'ph'), text('Temp (\u00b0C)', 'temperature_c'), text('DO (mg/L)', 'dissolved_oxygen'),
-    { label: 'Turbidity', cell: row => Number(row.water_contact_confirmed) === 1
-      ? turbidityOutput(readingNumber(row.turbidity_ntu), readingNumber(row.turbidity_voltage), readingNumber(row.turbidity_raw)) : missing },
+    { label: 'Turbidity', cell: telemetryTurbidity },
     status('Water contact', contact)]
 };
 const analyses = (mode: 'manual' | 'sensor'): Report => ({

@@ -29,18 +29,20 @@ async function main() {
       sample(8, 1100, { sampledAt: null, ph: 13 })
     ];
     let fixture = 'empty';
+    let boundaryNtu = 55;
     const routeApi = route => {
       const request = route.request(), path = new URL(request.url()).pathname;
       assert.equal(request.method(), 'GET');
       if (path === '/api/sensors/trend' && fixture === 'error') return route.fulfill({ status: 503, json: {} });
-      const latest = fixture === 'out-of-range' ? sample(12, 1000, { turbidityNtu: null, voltage: 1.628 })
+      const latest = fixture === 'boundary' ? sample(13, 1000, { turbidityNtu: boundaryNtu })
+        : fixture === 'out-of-range' ? sample(12, 1000, { turbidityNtu: null, voltage: 1.628 })
         : fixture === 'partial' ? sample(9, 1000, { dissolvedOxygen: null, turbidityNtu: null, voltage: 0.5 })
         : fixture === 'critical' ? sample(10, 1000, { dissolvedOxygen: 2 })
           : fixture === 'full' ? sample(11, 1000) : fixture === 'records' ? records[6] : null;
       const responses = {
         '/api/session': { user: { id: 499, fullName: 'Test Owner', role: 'farmer', mustChangePassword: false }, fishpenAssignment: { id: 42, name: 'Test Fishpen', deviceId: 14 } },
         '/api/sensors/latest': { telemetry: latest },
-        '/api/sensors/trend': { readings: fixture === 'records' ? records : fixture === 'out-of-range'
+        '/api/sensors/trend': { readings: fixture === 'boundary' ? [latest] : fixture === 'records' ? records : fixture === 'out-of-range'
           ? records.map(row => ({ ...row, turbidityNtu: null, voltage: 1.628 })) : [] },
         '/api/turbidity-alert-rule': { rule: { warningFrom: 25, criticalAbove: 100, approval: 'pending' } },
         '/api/readings': { sessions: [] }
@@ -85,8 +87,8 @@ async function main() {
     await trend.locator('.dashboard-trend-picked').getByText(/°C/).waitFor();
     await trend.getByText('View readings', { exact: true }).click();
     const rows = trend.getByRole('table');
-    await text(rows, '~60.65 NTU · ESP32 reference');
-    await text(rows, '36 NTU');
+    await text(rows, '~60.65 NTU · Estimated · Provisional: Warning');
+    await text(rows, '~36.00 NTU · Estimated · Provisional: Safe');
     const ph = trend.getByRole('button', { name: 'pH', exact: true });
     await ph.click();
     assert.equal(await ph.getAttribute('aria-pressed'), 'false');
@@ -105,8 +107,8 @@ async function main() {
     await go();
     const partialTurbidity = page.getByRole('article', { name: 'Turbidity' });
     await text(partialTurbidity, '~110.00 NTU');
-    await text(partialTurbidity, 'Reference: Critical');
-    await text(partialTurbidity, 'ESP32 reference · Live');
+    await text(partialTurbidity, 'Provisional: Critical');
+    await text(partialTurbidity, 'Estimated · Live');
     assert.notEqual(await page.locator('.dashboard-condition').getAttribute('data-tone'), 'critical');
     await analyze.click();
     await text(fish, 'Preliminary match');
@@ -117,17 +119,29 @@ async function main() {
     fixture = 'full';
     await go();
     const turbidity = page.getByRole('article', { name: 'Turbidity' });
-    await text(turbidity, 'Calibrated · Live');
-    assert.equal(await turbidity.getByText(/Estimated/).count(), 0);
+    await text(turbidity, 'Estimated · Live');
+    await text(turbidity, 'Provisional: Safe');
     await analyze.click();
-    await text(fish, 'Tied best match');
-    await fish.getByText(/4\/4 parameters measured/).waitFor();
+    await text(fish, 'Preliminary match');
+    await fish.getByText(/3\/4 parameters measured · Missing: Turbidity/).waitFor();
     fixture = 'critical';
     await go();
     await text(fish, 'No recommendation');
     await text(fish, 'Confirmed critical: Dissolved Oxygen');
     await analyze.click();
     assert.equal(await fish.getByRole('progressbar').count(), 0);
+    fixture = 'boundary';
+    for (const [ntu, status] of [[55, 'Safe'], [55.01, 'Warning'], [100, 'Warning'], [100.01, 'Critical']]) {
+      boundaryNtu = ntu;
+      await go();
+      await text(turbidity, `~${ntu.toFixed(2)} NTU`);
+      await text(turbidity, `Provisional: ${status}`);
+      assert.equal(await page.locator('.dashboard-condition').getAttribute('data-tone'), 'safe');
+      await trend.getByText('View readings', { exact: true }).click();
+      await text(trend.getByRole('table'), `~${ntu.toFixed(2)} NTU · Estimated · Provisional: ${status}`);
+      await analyze.click();
+      await fish.getByText(/3\/4 parameters measured · Missing: Turbidity/).waitFor();
+    }
     fixture = 'out-of-range';
     for (const [width, observed] of [[320, true], [390, false]]) {
       const phone = await browser.newPage({ serviceWorkers: 'block', isMobile: true, hasTouch: true,
@@ -147,9 +161,9 @@ async function main() {
         const visible = await phone.locator('body').innerText();
         throw new Error(`Mobile ${width}px: ${error.message}\nPage errors: ${errors.join('; ')}\n${visible.slice(0, 300)}`);
       });
-      await mobileTurbidity.getByText(/ESP32 reference · (Live|Stale)/).waitFor();
-      if (observed) await text(mobileTurbidity, 'Reference: Warning');
-      assert.doesNotMatch(await mobileTurbidity.innerText(), /estimated|calibrated|provisional/i);
+      await mobileTurbidity.getByText(/^Estimated · (Live|Stale)$/).waitFor();
+      if (observed) await text(mobileTurbidity, 'Provisional: Warning');
+      assert.doesNotMatch(await mobileTurbidity.innerText(), /calibrated|reference/i);
       assert.equal(await mobileTrend.getByText(/No calibrated/).count(), 0);
       const svg = mobileTrend.locator('svg.recharts-surface[tabindex="0"]');
       await svg.scrollIntoViewIfNeeded();
@@ -168,13 +182,13 @@ async function main() {
       assert.equal(spans.length, 4);
       assert.ok(spans.slice(1).every(([min], index) => spans[index][1] < min), JSON.stringify(spans));
       await phone.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
-      await text(mobileTrend.locator('.dashboard-trend-picked'), '~60.65 NTU · ESP32 reference');
+      await text(mobileTrend.locator('.dashboard-trend-picked'), '~60.65 NTU · Estimated · Provisional: Warning');
       for (const name of ['pH', 'Dissolved Oxygen (mg/L)', 'Temperature (°C)']) {
         const toggle = mobileTrend.getByRole('button', { name, exact: true });
         await toggle.tap();
         assert.equal(await toggle.getAttribute('aria-pressed'), 'false', name);
       }
-      await text(mobileTrend, 'Dashed turbidity trace: ESP32 reference');
+      await text(mobileTrend, 'Turbidity NTU is estimated');
       const dashedTrace = svg.locator('.recharts-line-curve[stroke-dasharray="5 3"]').first();
       await dashedTrace.waitFor({ state: 'attached' });
       assert.ok(await dashedTrace.evaluate(path => path.getTotalLength() > 0));

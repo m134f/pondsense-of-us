@@ -11,6 +11,12 @@ test('dashboard reference matches the ESP32 serial reading and rounding', () => 
   }
 });
 
+test('reference conversion for the recorded sample voltages and live screenshot', () => {
+  for (const [volts, ntu] of [[1.296, 75.18], [1.859, 50.54], [2.007, 44.07], [2.017, 43.63], [2.019, 43.54]]) {
+    assert.equal(serialReferenceNtu(volts), ntu);
+  }
+});
+
 test('only verified NTU is shown as NTU, including zero', () => {
   assert.equal(turbidityOutput(0, 1.628, 2000), '0 NTU');
   assert.equal(turbidityOutput(40, 1.628, 2000), '40 NTU');

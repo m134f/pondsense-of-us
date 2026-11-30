@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fishDatabase } from '../data/fish';
-import { analyzeSensorSuitability, monitoringValues } from './sensorSuitability';
+import { analyzeSensorSuitability, monitoringStatuses, monitoringValues } from './sensorSuitability';
 
 const [tilapia, bangus, mamali] = fishDatabase;
 const readings = { ph: 7.5, temperatureC: 28, dissolvedOxygen: 6, turbidityNtu: 30 };
@@ -14,11 +14,17 @@ test('in-range percentage uses measured values and preserves ties without invent
   assert.deepEqual(result.unscored.map(row => row.fish.id), ['mamali']);
 });
 
-test('a 3 of 4 match is 75%, not a full match even when it ranks first', () => {
-  const result = analyzeSensorSuitability([tilapia], monitoringValues({ ...readings, temperatureC: 34 }), null);
-  assert.equal(result.measured, 4);
-  assert.equal(result.matches[0].percentage, 75);
-  assert.equal(result.matches[0].matches.length, 3);
+test('legacy numeric turbidity cannot affect fish rank, coverage, or water status', () => {
+  const base = monitoringValues({ ...readings, temperatureC: 34, turbidityNtu: null });
+  for (const turbidityNtu of [0, 55, 100, 110, 1000]) {
+    const values = monitoringValues({ ...readings, temperatureC: 34, turbidityNtu });
+    assert.deepEqual(values, base);
+    assert.equal(monitoringStatuses(values, null).turbidity, null);
+    const result = analyzeSensorSuitability([tilapia], values, null);
+    assert.equal(result.measured, 3);
+    assert.deepEqual(result.missing, ['turbidity']);
+    assert.equal(result.matches[0].percentage, 67);
+  }
 });
 
 test('critical measured DO blocks ranking; out-of-domain and provisional values cannot block', () => {
@@ -28,5 +34,5 @@ test('critical measured DO blocks ranking; out-of-domain and provisional values 
   const pending = { warningFrom: 25, criticalAbove: 100, approval: 'pending' } as const;
   const values = monitoringValues({ ...readings, ph: 15, turbidityNtu: 200 });
   assert.deepEqual(analyzeSensorSuitability([tilapia], values, pending).critical, []);
-  assert.deepEqual(analyzeSensorSuitability([tilapia], values, { ...pending, approval: 'approved' }).critical, ['turbidity']);
+  assert.deepEqual(analyzeSensorSuitability([tilapia], values, { ...pending, approval: 'approved' }).critical, []);
 });

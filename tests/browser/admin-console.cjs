@@ -88,6 +88,7 @@ async function main() {
         '/api/admin/hardware/1/key': { hardwareId: 1, deviceKey: 'fixture-replacement-key' },
         '/api/admin/owners/2/reset-password': { temporaryPassword: 'fixture-reset' },
         '/api/admin/telemetry': { readings: [{ id: 1, owner_name: farmer.fullName, device_id: 14, recorded_at: now, sampled_at: null, ph: null, temperature_c: 28, turbidity_voltage: '1.628', water_contact_confirmed: 1 },
+          ...[55, 55.01, 100, 100.01].map((ntu, index) => ({ id: index + 3, device_id: 14, recorded_at: now, turbidity_ntu: ntu, water_contact_confirmed: 1 })),
           { id: 2, owner_name: 'Not this device', device_id: 15, recorded_at: now, temperature_c: 29 }] },
         '/api/admin/logs': { logs: [{ id: 4, user_id: 2, full_name: farmer.fullName, recorded_at: now, ph: 9, ammonia: 0.5, status: null },
           { id: 5, user_id: 3, full_name: other.fullName, recorded_at: now, ph: 8 }] },
@@ -182,9 +183,9 @@ async function main() {
       await page.getByRole('table', { name: 'Registered hardware' }).getByRole('button', { name: 'Shared ESP32', exact: true }).click();
       const boardDetail = page.getByRole('dialog', { name: 'Shared ESP32' });
       await boardDetail.getByText('Upload history', { exact: true }).click();
-      await boardDetail.getByRole('table', { name: 'ESP32 uploads' }).getByText('1.628 V', { exact: true }).waitFor();
+      await boardDetail.getByRole('table', { name: 'ESP32 uploads' }).getByText('~60.65 NTU · Estimated · Provisional: Warning', { exact: true }).waitFor();
       assert.deepEqual(errors, []);
-      console.log('Admin farmer records omit ammonia; ESP32 upload history shows raw voltage without verified NTU.');
+      console.log('Admin farmer records omit ammonia; ESP32 upload history labels estimated NTU and provisional status.');
       return;
     }
     const download = page.waitForEvent('download');
@@ -244,8 +245,11 @@ async function main() {
     const device = page.getByRole('dialog', { name: 'Shared ESP32' });
     await device.getByText('Upload history', { exact: true }).click();
     const uploads = device.getByRole('table', { name: 'ESP32 uploads' });
-    await uploads.getByText('Confirmed', { exact: true }).waitFor();
-    await uploads.getByText('1.628 V', { exact: true }).waitFor();
+    await uploads.getByText('Confirmed', { exact: true }).first().waitFor();
+    await uploads.getByText('~60.65 NTU · Estimated · Provisional: Warning', { exact: true }).waitFor();
+    for (const [ntu, status] of [[55, 'Safe'], [55.01, 'Warning'], [100, 'Warning'], [100.01, 'Critical']]) {
+      await uploads.getByText(`~${ntu.toFixed(2)} NTU · Estimated · Provisional: ${status}`, { exact: true }).waitFor();
+    }
     assert.equal(await uploads.getByText('Not this device').count(), 0);
     await page.keyboard.press('Escape');
 

@@ -21,7 +21,7 @@ async function main() {
     const rawOnly = { ...reading('sensor-3', '2026-11-27T15:59:57Z', '2026-11-27', '11/27/2026, 11:59:57 PM', 'sensor', 7.2),
       turbidityVoltage: 1.628, turbidityRaw: 2000, ammonia: 0.5 };
     const full = { ...reading('sensor-4', '2026-11-27T15:59:56Z', '2026-11-27', '11/27/2026, 11:59:56 PM', 'sensor', 7.4),
-      temperature: 28, dissolvedOxygen: 6.2, turbidity: 30 };
+      temperature: 28, dissolvedOxygen: 6.2, turbidity: 30, bestFish: 'Legacy fish', score: 100 };
     const legacy = reading('2', undefined, '2026-11-18', '11/18/2026, 8:00:00 AM', 'manual', 7.4);
     const old = reading('3', '2026-09-03T04:00:00Z', '2026-09-03', '9/3/2026, 12:00:00 PM', 'manual', 7.3);
     const recent = [today, previous, estimate, rawOnly, full, legacy];
@@ -52,19 +52,22 @@ async function main() {
     await page.goto(new URL('/history', base).href);
     await status('6 of 6 records shown');
     const row = timestamp => page.getByRole('row').filter({ hasText: timestamp });
-    await row(previous.timestamp).getByText('0 NTU', { exact: true }).waitFor();
+    const zero = '~0.00 NTU · Estimated · Provisional: Safe';
+    const voltageEstimate = '~60.65 NTU · Estimated · Provisional: Warning';
+    await row(previous.timestamp).getByText(zero, { exact: true }).waitFor();
     await row(previous.timestamp).getByText('No recommendation', { exact: true }).waitFor();
     await row(estimate.timestamp).getByRole('cell', { name: '\u2014', exact: true }).waitFor();
-    await row(rawOnly.timestamp).getByText('1.628 V', { exact: true }).waitFor();
+    await row(rawOnly.timestamp).getByText(voltageEstimate, { exact: true }).waitFor();
     await row(rawOnly.timestamp).getByText('1/1 measured', { exact: true }).waitFor();
     await row(rawOnly.timestamp).getByRole('button', { name: /^View record/ }).click();
     const detail = page.getByRole('dialog', { name: 'Measurement Record' });
-    await detail.getByText('1.628 V', { exact: true }).waitFor();
+    await detail.getByText(voltageEstimate, { exact: true }).waitFor();
     assert.equal(await detail.locator('dt').count(), 4);
     assert.doesNotMatch(await detail.innerText(), /ammonia|not calibrated|no calibrated/i);
     await detail.getByRole('button', { name: 'Close' }).click();
-    await row(full.timestamp).getByText(/^Measured match:/).waitFor();
-    await row(full.timestamp).getByText('4/4 measured', { exact: true }).waitFor();
+    await row(full.timestamp).getByText(/^Preliminary match:/).waitFor();
+    await row(full.timestamp).getByText('3/3 measured', { exact: true }).waitFor();
+    assert.equal(await row(full.timestamp).getByText('Legacy fish').count(), 0);
     await period.selectOption('today');
     await status('1 of 1 records shown');
     assert.deepEqual(requests.at(-1), ['2026-11-28', '2026-11-28']);
@@ -82,7 +85,7 @@ async function main() {
     const csv = await fs.readFile(await (await download).path(), 'utf8');
     assert.ok(csv.includes(previous.timestamp));
     assert.match(csv, /"Turbidity output"/);
-    assert.match(csv, /"0","[^\r\n]*"0 NTU"/);
+    assert.match(csv, /"","[^\r\n]*"~0\.00 NTU · Estimated · Provisional: Safe"/);
     assert.ok(!csv.includes(today.timestamp) && !csv.includes(legacy.timestamp));
 
     await page.setViewportSize({ width: 320, height: 900 });
@@ -103,16 +106,16 @@ async function main() {
     await period.selectOption('all');
     await status('6 of 6 records shown');
     const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: previous.timestamp, exact: true }) });
-    await card.getByText('0 NTU', { exact: true }).waitFor();
+    await card.getByText(zero, { exact: true }).waitFor();
     await card.getByRole('button', { name: 'View record' }).click();
-    await detail.getByText('0 NTU', { exact: true }).waitFor();
+    await detail.getByText(zero, { exact: true }).waitFor();
     await detail.getByRole('button', { name: 'Close' }).click();
     const allDownload = page.waitForEvent('download');
     await exportButton.click();
     const allCsv = await fs.readFile(await (await allDownload).path(), 'utf8');
     const csvRow = allCsv.split('\n').find(line => line.includes(rawOnly.timestamp));
-    assert.match(csvRow, /"","","","[^\r\n]*,"1\.628 V"$/);
-    assert.doesNotMatch(allCsv, /ammonia|no calibrated|estimated|989\.55|60\.65/i);
+    assert.match(csvRow, /"","","","[^\r\n]*,"~60\.65 NTU · Estimated · Provisional: Warning"$/);
+    assert.doesNotMatch(allCsv, /ammonia|no calibrated|989\.55|Legacy fish/i);
     console.log('History date presets, old custom dates, failed-range retry, Philippine midnight, combined filters, filtered CSV, and mobile layout passed.');
   } finally { await browser.close(); }
 }

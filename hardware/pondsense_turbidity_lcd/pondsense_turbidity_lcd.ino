@@ -26,13 +26,28 @@ void showLine(int row, const String& message) {
   for (int index = message.length(); index < 20; index++) lcd.print(' ');
 }
 
-int readStableTurbidityRaw() {
-  uint32_t total = 0;
+long readTurbidityMillivolts(int &rawValue) {
+  uint32_t totalRaw = 0;
+  uint32_t totalMillivolts = 0;
   for (int sample = 0; sample < SENSOR_SAMPLE_COUNT; sample++) {
-    total += analogRead(TURBIDITY_PIN);
+    totalRaw += analogRead(TURBIDITY_PIN);
+    totalMillivolts += analogReadMilliVolts(TURBIDITY_PIN);
     delay(20);
   }
-  return total / SENSOR_SAMPLE_COUNT;
+  rawValue = totalRaw / SENSOR_SAMPLE_COUNT;
+  return (totalMillivolts + SENSOR_SAMPLE_COUNT / 2) / SENSOR_SAMPLE_COUNT;
+}
+
+// Existing estimate curve, not a calibration. Match the web display in whole millivolts.
+int turbidityEstimateHundredths(long millivolts) {
+  const long scaled = 105500 - 35 * millivolts;
+  return millivolts < 0 || millivolts > 3300 || scaled < 0 ? -1 : (scaled + 4) / 8;
+}
+
+const char* provisionalTurbidity(int hundredths) {
+  if (hundredths < 0) return "No turbidity reading";
+  if (hundredths <= 5500) return "Provisional Safe";
+  return hundredths <= 10000 ? "Provisional Warning" : "Provisional Critical";
 }
 
 void connectWifi() {
@@ -117,17 +132,20 @@ void loop() {
   if (!wetSince) wetSince = millis();
   if (millis() - wetSince < 2000) { delay(100); return; }
 
-  const int rawValue = readStableTurbidityRaw();
+  int rawValue;
+  const long millivolts = readTurbidityMillivolts(rawValue);
   if (digitalRead(27) != LOW) { wetSince = 0; return; }
-  const float voltage = rawValue * (3.3f / 4095.0f);
-  // Prototype estimate only; calibrate the probe before treating this as measured NTU.
-  const int turbidityNtu = constrain((int)roundf((3.3f - voltage) * (250.0f / 3.3f)), 0, 250);
-  const char* waterClarity = turbidityNtu > 200 ? "Very cloudy" :
-                             turbidityNtu > 100 ? "Cloudy" : "Clear range";
+  const float voltage = millivolts / 1000.0f;
+  const int estimatedNtu = turbidityEstimateHundredths(millivolts);
 
   showLine(0, "PondSense of Us");
-  showLine(1, "Turbidity: " + String(turbidityNtu) + " NTU");
-  showLine(2, String(waterClarity) + " (est.)");
+  if (estimatedNtu < 0) showLine(1, "Turb: no reading");
+  else {
+    const String turbidityText = "~" + String(estimatedNtu / 100.0f, 2) + " NTU est";
+    showLine(1, "T: " + turbidityText);
+    Serial.println("Turbidity: " + turbidityText + " | " + provisionalTurbidity(estimatedNtu));
+  }
+  showLine(2, provisionalTurbidity(estimatedNtu));
 
   if (WiFi.status() != WL_CONNECTED) {
     showLine(3, "WiFi disconnected");

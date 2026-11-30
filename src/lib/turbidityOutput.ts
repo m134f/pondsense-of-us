@@ -1,10 +1,23 @@
 import { chartValue } from './waterGuidelines';
+import { classifyTurbidity, proposedTurbidityRule, turbidityStatusLabel } from './turbidityAlert';
 
 export function serialReferenceNtu(voltage: number | null | undefined): number | null {
   if (typeof voltage !== 'number' || !Number.isFinite(voltage) || voltage < 0 || voltage > 3.3) return null;
   // Match the ESP32 serial reference curve and its rounding from whole millivolts.
   const scaled = 105500 - 35 * Math.round(voltage * 1000);
   return scaled < 0 ? null : Math.floor((scaled + 4) / 8) / 100;
+}
+
+export function sensorTurbidityDisplay(ntu: number | null | undefined, voltage: number | null | undefined, estimated = false) {
+  const stored = chartValue('turbidity', ntu, estimated);
+  const value = stored ?? serialReferenceNtu(voltage);
+  return { value, fromVoltage: stored === null && value !== null,
+    status: classifyTurbidity(value, 'uncalibrated', proposedTurbidityRule, 'preview') };
+}
+
+export function estimatedTurbidityLabel(value: number, tl = false) {
+  const status = classifyTurbidity(value, 'uncalibrated', proposedTurbidityRule, 'preview');
+  return `~${value.toFixed(2)} NTU · ${tl ? 'Tantya · Paunang' : 'Estimated · Provisional'}: ${turbidityStatusLabel(status, tl)}`;
 }
 
 export function turbidityOutput(ntu: number | null | undefined, voltage: number | null | undefined, raw: number | null | undefined, estimated = false) {

@@ -1,7 +1,12 @@
 import { chartValue } from './waterGuidelines';
 
+const sensorTurbidityCalibrationValidated: boolean = false;
+
 export function sensorTurbidityValue(telemetry: { turbidityNtu: number | null; turbidityEstimated?: boolean }) {
-  return chartValue('turbidity', telemetry.turbidityNtu, telemetry.turbidityEstimated);
+  // Legacy numeric telemetry does not carry proof of calibration.
+  return sensorTurbidityCalibrationValidated
+    ? chartValue('turbidity', telemetry.turbidityNtu, telemetry.turbidityEstimated)
+    : null;
 }
 
 type SensorTimes = { recordedAt: string; sampledAt?: string | null; receivedAt?: string };
