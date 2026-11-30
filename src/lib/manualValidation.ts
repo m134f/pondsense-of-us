@@ -1,6 +1,6 @@
 import type { FishSpecies, WaterParams } from '../types';
 
-export const manualParameters = ['ph', 'temperature', 'dissolvedOxygen', 'turbidity'] as const;
+export const manualAnalysisParameters = ['ph', 'temperature'] as const;
 
 export function isManualDecimalDraft(value: string) {
   return /^\d*(?:[.,]\d*)?$/.test(value);
@@ -11,6 +11,16 @@ export const manualLimits: Record<keyof WaterParams, [number, number]> = {
   ph: [0, 14], temperature: [0, 60], dissolvedOxygen: [0, 30],
   turbidity: [0, 1000]
 };
+
+export function manualAnalysisReadings(input: Partial<Record<keyof WaterParams, number | null>>) {
+  const values: Partial<Pick<WaterParams, typeof manualAnalysisParameters[number]>> = {};
+  for (const key of manualAnalysisParameters) {
+    const value = input[key];
+    const [min, max] = manualLimits[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max) values[key] = value;
+  }
+  return values;
+}
 
 export function validateManual(input: Record<string, unknown>) {
   const values: Partial<WaterParams> = {};

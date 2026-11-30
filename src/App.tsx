@@ -19,7 +19,6 @@ import {
   AlertTriangle,
   BarChart3,
   Check,
-  ChevronDown,
   Download,
   Droplets,
   Eye,
@@ -44,16 +43,17 @@ import {
 } from "recharts";
 import { activeSpecies, fishDatabase } from "./data/fish";
 import { analyzeWaterQuality, detectRisks, feedingAdvice } from "./lib/decisionEngine";
-import { rankPartialFish } from "./lib/partialFish";
 import { historyAssessmentTurbidity, historyFishFit } from "./lib/historyFishFit";
 import { daysUntilHarvest, harvestStock, csvCell, positiveFishCount, positiveStockKg, stockedAmount, type StockingMethod } from "./lib/harvest";
 import { RecommendedActions, type WaterContext } from "./components/RecommendedActions";
 import { FishpenSmsSettings, manualSmsPenKey } from "./components/FishpenSmsSettings";
 import { ManualWaterForm } from "./components/ManualWaterForm";
 import { ManualAssessment, ManualRecommendedActions } from "./components/ManualAssessment";
+import { ManualFishComparison } from "./components/ManualFishComparison";
 import { WaterQualityTrends } from './components/WaterQualityTrends';
 import { analyzeSensorSuitability, monitoringStatuses, monitoringValues, suitabilityParameters } from './lib/sensorSuitability';
-import { manualParameters } from "./lib/manualValidation";
+import { manualAnalysisReadings } from "./lib/manualValidation";
+import { manualFishMatch } from './lib/manualFishMatch';
 import { PublicMonitoring } from './components/PublicMonitoring';
 import { measuredStatus, parameterStatus } from './lib/measurementStatus';
 import { chartValue, classCGuidelines, classCSource, classCUrl } from './lib/waterGuidelines';
@@ -455,8 +455,17 @@ function isPartialSession(row: SessionRecord) {
 }
 
 function historyFishDisplay(row: SessionRecord, fishDb: FishSpecies[], lang: Lang) {
-  if (row.inputMode === 'manual' && (row.bestFish || row.score != null)) return { fish: row.bestFish || '--', score: row.score == null ? '--' : `${row.score}%`, note: null };
   if (historyStatus(row) === 'critical') return { fish: lang === 'tl' ? 'Walang rekomendasyon' : 'No recommendation', score: '--', note: null };
+  if (row.inputMode === 'manual') {
+    if (row.bestFish || row.score != null) return { fish: row.bestFish || '--', score: row.score == null ? '--' : `${row.score}%`, note: null };
+    if (row.dissolvedOxygen == null && row.turbidity == null) {
+      const { best, leaders } = manualFishMatch(row, fishDb);
+      const prefix = lang === 'tl' ? 'Paunang tugma' : 'Preliminary match';
+      const noMatch = lang === 'tl' ? 'Walang tugma sa mga nasukat' : 'No match on measured parameters';
+      return { fish: leaders.length ? `${prefix}: ${leaders.map(item => item.fish.name).join(', ')}` : best === 0 ? noMatch : '--',
+        score: best === null ? '--' : `${best}%`, note: null };
+    }
+  }
   const fit = historyFishFit(row, fishDb);
   const match = isPartialSession(row) ? (lang === 'tl' ? 'Paunang tugma' : 'Preliminary match') : (lang === 'tl' ? 'Tugma sa mga sukat' : 'Measured match');
   if (fit) return {
@@ -1249,9 +1258,7 @@ function AnalysisPage({
     }
     const session = result.data.session;
     onManualSaved(session);
-    const saved: Partial<WaterParams> = {};
-    for (const key of manualParameters) if (session[key] !== null && session[key] !== undefined) saved[key] = session[key];
-    setManualResult({ id: session.id, values: saved });
+    setManualResult({ id: session.id, values: manualAnalysisReadings(session) });
   };
 
   return (
@@ -1320,62 +1327,14 @@ function AnalysisPage({
       </section>
 
       {showManual && partialManual ? (
-        <section className="analysis-comparison card manual-ranking h-fit min-w-0 p-4 sm:p-5" aria-labelledby="manual-ranking-heading">
-          <h2 id="manual-ranking-heading" className="text-lg font-bold">{lang === "tl" ? "Paunang ranggo ng mga isda" : "Fish suitability ranking"}</h2>
-          {(() => {
-            const ranked = rankPartialFish(fishDb.filter(fish => activeSpecies.some(species => species.id === fish.id)), partialManual);
-            const measuredCount = Object.values(partialManual).filter(value => value !== null && Number.isFinite(value)).length;
-            const tied = (a: typeof ranked[number], b: typeof ranked[number]) => a.matches.length === b.matches.length && Math.abs(a.distance - b.distance) < 0.000001;
-            const leaders = ranked.filter(item => ranked[0] && tied(item, ranked[0]));
-            const noMatch = leaders.length > 0 && leaders[0].matches.length === 0;
-            return <>
-              {noMatch && <div className="manual-ranking-note text-sm text-slate-600">
-                <AlertTriangle size={16} aria-hidden="true" />
-                <p className="font-semibold">{lang === 'tl' ? 'Walang natukoy na angkop na isda batay sa mga nasukat' : 'No suitable fish identified from the measured parameters'}</p>
-              </div>}
-              {!noMatch && leaders.length > 0 && <p className="border-l-4 border-teal-600 bg-teal-50 p-3 text-sm font-semibold text-teal-950">
-                {lang === 'tl' ? `${leaders.length > 1 ? 'Magkakatabla sa unang puwesto' : 'Pinakamalapit sa nasukat'}: ${leaders.map(item => item.fish.name).join(', ')}. ${leaders[0].matches.length} sa ${measuredCount} sukat ang pasok. Hindi pa ito kumpirmadong ligtas na ilagay sa fishpen.` : `${leaders.length > 1 ? 'Tied for top measured fit' : 'Top measured fit'}: ${leaders.map(item => item.fish.name).join(', ')}. ${leaders[0].matches.length} of ${measuredCount} measurements in range. This does not confirm the fish is safe to stock.`}
-              </p>}
-              {!leaders.length && <p className="text-sm text-slate-600">{lang === 'tl' ? 'Walang species na maihahambing sa ngayon.' : 'No species are available for comparison.'}</p>}
-              <div className="manual-fish-list">{ranked.map((item, index) => {
-                const rank = ranked.findIndex(other => tied(other, item)) + 1;
-                const fit = item.matches.length === 0 ? 'none' : item.matches.length === measuredCount ? 'measured' : 'partial';
-                return <details key={`${manualResult?.id}:${item.fish.id}`} className="manual-fish-row manual-disclosure">
-                  <summary>
-                    <strong className="manual-fish-name"><span className="sr-only">#{rank} </span>{item.fish.name}</strong>
-                    <span className="manual-fish-count">{lang === 'tl' ? `${item.matches.length} sa ${measuredCount} sukat ang pasok` : `${item.matches.length} of ${measuredCount} measurements in range`}</span>
-                    <span className="manual-fish-fit" data-fit={fit}>{fit === 'none' ? (lang === 'tl' ? 'Walang pasok' : 'No match') :
-                      fit === 'partial' ? (lang === 'tl' ? 'Bahagyang tugma' : 'Partial match') : (lang === 'tl' ? 'Pasok ang nasukat' : 'Measured fit')}</span>
-                    <ChevronDown size={17} className="manual-disclosure-chevron" aria-hidden="true" />
-                  </summary>
-                  <div className="manual-disclosure-content text-sm">
-                    <dl className="space-y-1">
-                      {item.checks.map(check => {
-                        const label = parameterMeta.find(meta => meta.key === check.key)?.label[lang] ?? check.key;
-                        const unit = check.key === 'temperature' ? ' °C' : check.key === 'turbidity' ? ' NTU' : check.key === 'ph' ? '' : ' mg/L';
-                        const within = check.result === 'within';
-                        const known = check.result !== 'unknown';
-                        return <div key={check.key} className="flex flex-wrap justify-between gap-x-2">
-                          <dt className="font-medium">{label}: {check.value}{unit}</dt>
-                          <dd className="text-slate-700">{!known ? (lang === 'tl' ? 'Walang beripikadong saklaw' : 'No verified range') : <>{within ? (lang === 'tl' ? 'Pasok sa saklaw' : 'Within range') : (lang === 'tl' ? 'Labas sa saklaw' : 'Outside range')} ({check.min}–{check.max}{unit})</>}</dd>
-                        </div>;
-                      })}
-                    </dl>
-                    {noMatch && <p className="mt-2 text-xs text-slate-600">{lang === 'tl' ? 'Batay sa lapit sa saklaw ang ranggo, hindi rekomendasyon na mag-stock.' : 'Ranked by closeness to range, not recommended for stocking.'}</p>}
-                    {index > 0 && tied(item, ranked[index - 1]) && <p className="mt-2 text-xs text-slate-600">{lang === 'tl' ? 'Tabla sa nasa itaas; nakaayos ayon sa pangalan.' : 'Tied with the fish above; listed alphabetically.'}</p>}
-                  </div>
-                </details>;
-              })}</div>
-            </>;
-          })()}
-        </section>
+        <ManualFishComparison key={`manual-fish:${manualResult?.id}`} values={partialManual} fish={fishDb} lang={lang} />
       ) : showManual && showManualResults ? (
         <aside className="analysis-comparison space-y-3">
           <FishRankingPanel scores={scores} selectedId={selectedScore.fish.id} onSelectFish={onSelectFish} lang={lang} text={text} />
           <p className="text-sm">Mamali: {lang === "tl" ? "hinihintay ang beripikadong saklaw" : "threshold validation pending"}.</p>
         </aside>
       ) : null}
-      {showManual && manualResult && <ManualRecommendedActions key={manualResult.id} values={manualResult.values} lang={lang} />}
+      {showManual && manualResult && <ManualRecommendedActions key={`manual-actions:${manualResult.id}`} values={manualResult.values} lang={lang} />}
     </main>
   );
 }
@@ -2302,6 +2261,11 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
   const sourceLabel = (row: SessionRecord) => row.inputMode === 'manual' ? (tl ? 'Manu-manong pagsusuri' : 'Manual Analysis') : row.inputMode === 'sensor' ? (tl ? 'Tala ng sensor' : 'Sensor Reading') : (tl ? 'Di-tiyak ang pinagmulan' : 'Unknown source');
   const sourceBadge = (row: SessionRecord) => <span className="history-source" data-source={row.inputMode}>{sourceLabel(row)}</span>;
   const partialLabel = tl ? 'Bahagyang pagsusuri · sinukat lamang' : 'Partial assessment · measured values only';
+  const scopeLabel = (row: SessionRecord) => row.inputMode === 'manual'
+    ? (tl ? 'Paunang pagsusuri · sinukat lamang' : 'Preliminary assessment · measured values only')
+    : isPartialSession(row) ? partialLabel : null;
+  const historyBadgeText = (row: SessionRecord, status: AlertLevel | 'partial') =>
+    row.inputMode === 'manual' && status === 'safe' ? (tl ? 'Pasok sa saklaw ang mga nasukat' : 'Measured values in range') : recordStatus(status);
   const periodSessions = !range ? period === 'all' ? sessions : [] : (selectedResult?.sessions ?? []).filter(row => {
     const day = historyRecordDay(row);
     return day !== null && day >= range.from && day <= range.to;
@@ -2388,9 +2352,9 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
         {filteredSessions.length ? <>
         <div className="mt-5 space-y-3 sm:hidden">
           {filteredSessions.map(row => <article key={row.id} className="card p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">{row.timestamp}</h3><span className={measurementBadge(historyStatus(row))}>{recordStatus(historyStatus(row))}</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">{row.timestamp}</h3><span className={measurementBadge(historyStatus(row))}>{historyBadgeText(row, historyStatus(row))}</span></div>
             <div className="mt-1">{sourceBadge(row)}</div>
-            {isPartialSession(row) && <p className="mt-1 text-sm text-slate-600">{partialLabel}</p>}
+            {scopeLabel(row) && <p className="mt-1 text-sm text-slate-600">{scopeLabel(row)}</p>}
             <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
               {historyMeasurements(row, tl).map(([label, value]) => <div key={label}><dt className="text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}
             </dl><p className="mt-3 border-t border-slate-100 pt-3 font-semibold">{historyFishDisplay(row, fishDb, lang).fish} · {historyFishDisplay(row, fishDb, lang).score}</p>
@@ -2427,8 +2391,8 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
                     <td className="px-4 py-3 font-bold">{fishDisplay.fish}{fishDisplay.note && <span className="mt-1 block text-xs font-normal text-amber-800">{fishDisplay.note}</span>}</td>
                     <td className="px-4 py-3 font-black text-teal-700">{fishDisplay.score}</td>
                     <td className="px-4 py-3">
-                      <span className={measurementBadge(status)}>{recordStatus(status)}</span>
-                      {isPartialSession(row) && <span className="mt-1 block text-xs text-slate-600">{partialLabel}</span>}
+                      <span className={measurementBadge(status)}>{historyBadgeText(row, status)}</span>
+                      {scopeLabel(row) && <span className="mt-1 block text-xs text-slate-600">{scopeLabel(row)}</span>}
                     </td>
                     <td><button className="farmer-icon-button" type="button" title={detailLabel} aria-label={`${detailLabel}: ${row.timestamp}`} onClick={() => setRecord(row)}><Eye size={18} /></button></td>
                   </tr>
@@ -2443,9 +2407,13 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
       <dialog className="farmer-record-dialog" ref={detailDialog} onClose={() => setRecord(null)} aria-labelledby="water-record-title">
         {record && <><div className="flex items-start justify-between gap-3"><div><h2 id="water-record-title" className="text-xl font-bold">{lang === 'tl' ? 'Tala ng Pagsukat' : 'Measurement Record'}</h2><p>{record.timestamp}</p></div><form method="dialog"><button title={lang === 'tl' ? 'Isara' : 'Close'} aria-label={lang === 'tl' ? 'Isara' : 'Close'} className="farmer-icon-button" autoFocus><X size={20} /></button></form></div>
           <dl className="my-4 grid grid-cols-2 gap-3">{historyMeasurements(record, tl).map(([label, value]) => <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}</dl>
-          <div className="flex flex-wrap items-center gap-2">{sourceBadge(record)}<span className={measurementBadge(historyStatus(record))}>{statusText(historyStatus(record), lang)}</span></div>
-          {isPartialSession(record) && <p className="mt-2 text-sm text-slate-600">{partialLabel}</p>}
+          <div className="flex flex-wrap items-center gap-2">{sourceBadge(record)}<span className={measurementBadge(historyStatus(record))}>
+            {record.inputMode === 'manual' && historyStatus(record) === 'safe' ? historyBadgeText(record, 'safe') : statusText(historyStatus(record), lang)}</span></div>
+          {scopeLabel(record) && <p className="mt-2 text-sm text-slate-600">{scopeLabel(record)}</p>}
           {historySensorTurbidity(record) !== null && <p className="mt-2 text-sm text-slate-600">{approximateTurbidityNote(tl)}</p>}
+          {record.inputMode === 'manual' && record.dissolvedOxygen == null && record.turbidity == null &&
+            <p className="mt-2 text-sm text-slate-600">{tl ? 'Hindi nasukat ang DO at labo. Hindi nito kinukumpirma ang pangkalahatang kaligtasan ng tubig.'
+              : 'DO and turbidity were not measured. This does not confirm overall water safety.'}</p>}
           <p className="mt-3 font-semibold">{historyFishDisplay(record, fishDb, lang).fish} · {historyFishDisplay(record, fishDb, lang).score}</p><p className="text-sm text-slate-600">{historyFishDisplay(record, fishDb, lang).note}</p></>}
       </dialog>
     </main>

@@ -135,6 +135,10 @@ async function main() {
     const quality = page.getByRole('region', { name: 'Farmer Water Quality Records', exact: true }).filter({ has: page.getByRole('heading', { name: 'Farmer Water Quality Records' }) });
     const qualityTable = quality.getByRole('table', { name: 'Farmer water quality records' });
     await qualityTable.getByText('Outdated', { exact: true }).waitFor();
+    await quality.getByText('Statuses reflect measured values only. Manual assessments are preliminary and do not confirm overall water safety.', { exact: true }).waitFor();
+    const preliminaryRow = qualityTable.getByRole('row').filter({ hasText: unused.fullName });
+    await preliminaryRow.getByText('Manual (preliminary)', { exact: true }).waitFor();
+    await preliminaryRow.getByText('Measured values in range', { exact: true }).waitFor();
     assert.deepEqual(await quality.locator('.admin-quality-totals dd').allTextContents(), ['1', '1', '1', '3']);
     assert.equal(await quality.getByRole('row').count(), 6);
     await quality.getByRole('button', { name: 'Next page' }).click();
@@ -181,7 +185,8 @@ async function main() {
     assert.ok(!reads.includes('/api/admin/logs'));
     await farmerDetail.getByText('Farmer records', { exact: true }).click();
     const manual = farmerDetail.getByRole('table', { name: 'Manual analyses' });
-    await manual.getByText('Not classified').waitFor();
+    await manual.getByText('Warning', { exact: true }).waitFor();
+    await farmerDetail.getByText('Preliminary assessments. Status uses measured values only and does not confirm overall water safety.', { exact: true }).waitFor();
     assert.doesNotMatch(await manual.innerText(), /ammonia|nh3/i);
     assert.equal(await manual.getByText(other.fullName).count(), 0);
     if (process.env.PONDSENSE_ADMIN_RECORDS_ONLY === '1') {

@@ -13,7 +13,7 @@ async function main() {
     const previous = Array.from({ length: 12 }, (_, index) => ({
       id: String(100 + index), inputMode: 'manual', timestamp: `10/${20 - index}/2026, 8:00:00 AM`,
       recordedAt: `2026-10-${String(20 - index).padStart(2, '0')}T00:00:00Z`,
-      ph: 7.2, temperature: null, dissolvedOxygen: null, turbidity: null, ammonia: null, bestFish: '', score: null
+      ph: 7.2, temperature: null, dissolvedOxygen: index === 11 ? 6 : null, turbidity: index === 11 ? 42 : null, ammonia: null, bestFish: '', score: null
     }));
     await page.route('**/api/**', async route => {
       const req = route.request(), path = new URL(req.url()).pathname;
@@ -22,7 +22,7 @@ async function main() {
         assert.equal(path, '/api/readings', 'manual test must not call other write endpoints');
         const { manualSaveTime, ...values } = posts.at(-1).body;
         const key = JSON.stringify([manualSaveTime, values]);
-        if (!saved.has(key)) saved.set(key, { id: String(saved.size + 1), inputMode: 'manual', timestamp: '11/22/2026, 8:00:00 AM', recordedAt: manualSaveTime, ph: null, temperature: null, dissolvedOxygen: null, turbidity: null, ammonia: null, bestFish: '', score: null, ...values });
+        if (!saved.has(key)) saved.set(key, { id: String(saved.size + 1), inputMode: 'manual', timestamp: `11/22/2026, 8:00:0${saved.size} AM`, recordedAt: manualSaveTime, ph: null, temperature: null, dissolvedOxygen: null, turbidity: null, ammonia: null, bestFish: '', score: null, ...values });
         if (loseResponse) { loseResponse = false; return route.abort(); }
         return route.fulfill({ json: { saved: true, session: saved.get(key) } });
       }
@@ -38,6 +38,7 @@ async function main() {
     const noOverflow = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     const button = name => page.getByRole('button', { name, exact: true });
     const field = pattern => page.getByRole('textbox', { name: pattern });
+    const matchScores = page.locator('.manual-ranking progress.manual-fish-progress');
     const dismissAlert = async (title, message, focus) => {
       const dialog = page.getByRole('dialog', { name: title });
       await dialog.getByText(message, { exact: true }).waitFor();
@@ -53,6 +54,9 @@ async function main() {
       if (await warnings.count()) await warnings.check();
     };
     await page.goto(new URL('/analysis', process.env.PONDSENSE_BROWSER_URL || 'http://localhost:5175').href);
+    await field(/^pH$/).waitFor();
+    assert.equal(await page.locator('.manual-water-form').getByRole('textbox').count(), 2);
+    assert.equal(await field(/^Dissolved Oxygen|^Calibrated Turbidity/).count(), 0);
     await field(/^pH$/).fill('7.2');
     await button('Clear').click();
     assert.equal(await field(/^pH$/).inputValue(), '');
@@ -82,46 +86,52 @@ async function main() {
     await savedToast.waitFor();
     const toastRect = await savedToast.boundingBox();
     assert.ok(toastRect.x >= 0 && toastRect.x + toastRect.width <= page.viewportSize().width);
-    await page.getByText('2 of 4 measured').waitFor();
+    await page.getByText('2 of 2 measured').waitFor();
     assert.deepEqual(posts[0], posts[1]);
     assert.equal(saved.size, 1);
     assert.equal(Object.hasOwn(posts[1].body, 'dissolvedOxygen'), false);
     assert.equal(Object.hasOwn(posts[1].body, 'turbidity'), false);
-    await page.getByText('No suitable fish identified from the measured parameters').waitFor();
+    await page.getByText('No match on measured parameters').waitFor();
     assert.equal(await page.getByText('0 of 2 measurements in range').count(), 2);
-    assert.equal(await page.getByText(/Top measured fit/).count(), 0);
+    assert.deepEqual(await matchScores.evaluateAll(bars => bars.map(bar => bar.value)), [0, 0]);
     const phAction = page.getByRole('article', { name: 'pH' });
     await phAction.getByText('Why does this matter?').press('Enter');
     await page.getByText(/Manual Test in-range values/).first().waitFor();
     await noOverflow();
     await button('Start another test').click();
     assert.equal(await field(/^pH$/).inputValue(), '');
-    await field(/^pH$/).fill('7.2');
-    await field(/^Temperature/).fill('27');
-    await field(/^Dissolved Oxygen/).fill('0');
-    await field(/^Calibrated Turbidity/).fill('210');
+    await field(/^pH$/).fill('0');
     await review();
     assert.equal(posts.length, 2);
     await button('Confirm and analyze').click();
-    await page.getByText('4 of 4 measured').waitFor();
-    assert.equal(posts[2].body.dissolvedOxygen, 0);
-    assert.equal(posts[2].body.turbidity, 210);
-    const oxygenAction = page.getByRole('article', { name: 'Dissolved Oxygen (DO)' });
-    await oxygenAction.getByText('References (3)').press('Enter');
-    await oxygenAction.getByRole('link', { name: /LLDA/ }).waitFor();
+    await page.getByText('1 of 2 measured').waitFor();
+    await page.getByText('No stocking recommendation', { exact: true }).waitFor();
+    assert.equal(await page.locator('.manual-ranking').count(), 1);
+    assert.deepEqual(await matchScores.evaluateAll(bars => bars.map(bar => bar.value)), []);
+    assert.equal(posts[2].body.ph, 0);
+    assert.equal(Object.hasOwn(posts[2].body, 'temperature'), false);
     await page.setViewportSize({ width: 1440, height: 900 });
     await button('Filipino').click();
-    await page.getByText('4 sa 4 nasukat').waitFor();
+    await page.getByText('1 sa 2 nasukat').waitFor();
     await noOverflow();
     await button('English').click();
     await button('Monitoring').click();
     await page.getByText('No live sensor recommendation is available.').waitFor();
-    assert.equal(await page.getByRole('heading', { name: 'Water quality summary' }).count(), 0);
+    await page.getByRole('article', { name: 'Dissolved Oxygen', exact: true }).waitFor();
+    await page.getByRole('article', { name: 'Turbidity', exact: true }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: /^Preliminary Assessment/ }).count(), 0);
     assert.equal(posts.length, 3);
     await page.reload();
     await page.getByRole('heading', { name: 'Water Quality Monitoring' }).waitFor();
     await page.getByRole('link', { name: 'Session History' }).click();
     await page.getByText('14 of 14 records shown', { exact: true }).waitFor();
+    const historyRow = timestamp => page.getByRole('row').filter({ hasText: timestamp });
+    const criticalRow = historyRow('11/22/2026, 8:00:01 AM');
+    await criticalRow.getByText('Critical', { exact: true }).waitFor();
+    await criticalRow.getByText('No recommendation', { exact: true }).waitFor();
+    const oldRow = historyRow(previous.at(-1).timestamp);
+    await oldRow.getByRole('cell', { name: '6', exact: true }).waitFor();
+    await oldRow.getByRole('cell', { name: /^42\b/ }).waitFor();
     await page.getByRole('link', { name: 'Analysis', exact: true }).click();
     await page.getByRole('heading', { name: 'Manual water analysis' }).waitFor();
     historyUnavailable = true;
@@ -129,10 +139,24 @@ async function main() {
     await review();
     await button('Confirm and analyze').click();
     await savedToast.waitFor();
+    await page.getByText(/Tied for top match:.*Bangus.*Tilapia/).waitFor();
+    assert.deepEqual(await matchScores.evaluateAll(bars => bars.map(bar => bar.value)), [100, 100]);
     await page.getByRole('link', { name: 'Session History' }).click();
     await page.getByText(/Could not refresh session history/).waitFor();
     await page.getByText('15 of 15 records shown', { exact: true }).waitFor();
-    await page.getByRole('row').filter({ hasText: previous.at(-1).timestamp }).waitFor();
+    const tiedRow = historyRow('11/22/2026, 8:00:02 AM');
+    await tiedRow.getByText('Preliminary assessment · measured values only', { exact: true }).waitFor();
+    await tiedRow.getByText('Measured values in range', { exact: true }).waitFor();
+    await tiedRow.getByText(/Preliminary match:.*Bangus.*Tilapia/).waitFor();
+    await tiedRow.getByText('100%', { exact: true }).waitFor();
+    await tiedRow.getByRole('button', { name: /View record/ }).click();
+    const detail = page.getByRole('dialog', { name: 'Measurement Record' });
+    await detail.getByText('DO and turbidity were not measured. This does not confirm overall water safety.', { exact: true }).waitFor();
+    assert.equal(await detail.locator('dl dd').filter({ hasText: /^0$/ }).count(), 0);
+    await detail.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.getByText(/Preliminary match:.*Bangus.*Tilapia/).first().waitFor();
+    await noOverflow();
     console.log('Passed manual test at mobile/desktop widths with validation alerts and focus, review, duplicate submission guard, lost-response alert and retry, missing/zero values, no-match ranking, sources, Filipino, and Monitoring separation.');
   } finally {
     await browser.close();

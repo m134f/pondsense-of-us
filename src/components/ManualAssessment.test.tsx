@@ -3,12 +3,12 @@ import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ManualAssessment, ManualRecommendedActions } from './ManualAssessment';
 
-test('pH 9 and 35 °C are both Warning, not Critical; unmeasured values remain missing', () => {
+test('pH 9 and 35 °C are both Warning and make up the two manual readings', () => {
   const html = renderToStaticMarkup(<ManualAssessment values={{ ph: 9, temperature: 35 }} lang="en" />);
-  assert.match(html, /Water quality summary.*Warning.*2 of 4 measured/);
-  assert.match(html, /Missing: 2/);
-  assert.match(html, /Dissolved Oxygen \(DO\).*No Measurement/);
-  assert.match(html, /not live sensor data/);
+  assert.match(html, /Preliminary Assessment.*Warning.*2 of 2 measured/);
+  assert.match(html, /Missing: 0/);
+  assert.doesNotMatch(html, /Dissolved Oxygen|Turbidity/);
+  assert.match(html, /DO and turbidity were not measured/);
   assert.match(html, /do not confirm overall water safety/);
   assert.doesNotMatch(html, /Check First/);
   const actions = renderToStaticMarkup(<ManualRecommendedActions values={{ ph: 9, temperature: 35 }} lang="en" />);
@@ -19,21 +19,22 @@ test('pH 9 and 35 °C are both Warning, not Critical; unmeasured values remain m
   assert.match(actions, /href="https:\/\/www\.fao\.org\//);
 });
 
-test('measured zero remains valid, critical takes priority, and advice is translated', () => {
-  const values = { ph: 9, temperature: 35, dissolvedOxygen: 0, turbidity: 210 };
+test('measured pH zero remains valid and the critical advice is translated', () => {
+  const values = { ph: 0, temperature: 35 };
   const html = renderToStaticMarkup(<ManualAssessment values={values} lang="tl" />);
-  assert.match(html, /Buod ng kalidad ng tubig.*Kritikal.*4 sa 4 nasukat/);
-  assert.match(html, /Kritikal na DO:.*paandarin agad nang mano-mano/);
+  assert.match(html, /Paunang Pagtatasa.*Kritikal.*2 sa 2 nasukat/);
   const actions = renderToStaticMarkup(<ManualRecommendedActions values={values} lang="tl" />);
   assert.equal((actions.match(/<article /g) ?? []).length, 1);
-  assert.match(actions, /aria-selected="true"[^>]*aria-label="Natunaw na Oxygen \(DO\), Kritikal"/);
-  assert.match(actions, /class="manual-guidance-value">0 mg\/L.*?paandarin agad nang mano-mano/);
+  assert.match(actions, /aria-selected="true"[^>]*aria-label="pH, Kritikal"/);
+  assert.match(actions, /class="manual-guidance-value">0</);
   assert.match(actions, /Bakit mahalaga ito/);
   assert.doesNotMatch(actions, /Kalagayan sa Monitoring/);
 });
 
-test('critical DO opens first even alongside critical pH; in-range tests have no actions', () => {
-  const actions = renderToStaticMarkup(<ManualRecommendedActions values={{ ph: 5, dissolvedOxygen: 2 }} lang="en" />);
-  assert.match(actions, /aria-selected="true"[^>]*aria-label="Dissolved Oxygen \(DO\), Critical"/);
-  assert.equal(renderToStaticMarkup(<ManualRecommendedActions values={{ ph: 7, temperature: 26 }} lang="en" />), '');
+test('DO and turbidity cannot affect the manual summary or trigger manual actions', () => {
+  const values = { ph: 7, dissolvedOxygen: 2, turbidity: 210 };
+  const html = renderToStaticMarkup(<ManualAssessment values={values} lang="en" />);
+  assert.match(html, /Measured values in range.*1 of 2 measured.*Missing: 1/);
+  assert.doesNotMatch(html, /Dissolved Oxygen|Turbidity|Critical/);
+  assert.equal(renderToStaticMarkup(<ManualRecommendedActions values={values} lang="en" />), '');
 });

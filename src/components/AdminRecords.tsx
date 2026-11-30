@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { Download } from 'lucide-react';
 import { approximateTurbidityNote, sensorTurbidityText, sensorTurbidityDisplay } from '../lib/turbidityOutput';
+import { measuredStatus } from '../lib/measurementStatus';
+import { chartValue } from '../lib/waterGuidelines';
 import { AdminBadge, AdminLoad, AdminRefresh, AdminTable, adminTime, exportAdminCsv, useAdminResource } from './AdminControls';
 
 type Entry = Record<string, unknown>;
@@ -18,6 +20,17 @@ const contact = (row: Entry) => Number(row.water_contact_confirmed) === 1 ? 'Con
 const waterStatus = (row: Entry) => row.status === 'accepted' ? 'Provider accepted (delivery unconfirmed)' : String(row.status || 'Unknown');
 const sentStatus = (value: unknown) => value === 'sent' ? 'Provider accepted (delivery unconfirmed)' : String(value || 'Unknown');
 const analysisStatus = (row: Entry) => String(row.status || 'Not classified');
+const manualStatus = (row: Entry) => {
+  const measured = measuredStatus({
+    ph: chartValue('ph', readingNumber(row.ph)),
+    temperature: chartValue('temperature', readingNumber(row.temperature)),
+    dissolvedOxygen: chartValue('dissolvedOxygen', readingNumber(row.dissolved_oxygen)),
+    turbidity: chartValue('turbidity', readingNumber(row.turbidity))
+  });
+  if (measured === 'safe') return 'Measured values in range';
+  if (measured === 'partial') return 'Not classified';
+  return measured === 'critical' ? 'Critical' : 'Warning';
+};
 const telemetryTurbidity = (row: Entry) => {
   if (Number(row.water_contact_confirmed) !== 1) return missing;
   const { value } = sensorTurbidityDisplay(readingNumber(row.turbidity_ntu), readingNumber(row.turbidity_voltage));
@@ -34,9 +47,11 @@ const telemetry: Report = {
 };
 const analyses = (mode: 'manual' | 'sensor'): Report => ({
   label: mode === 'manual' ? 'Manual analyses' : 'Saved sensor analyses', url: `/api/admin/logs?mode=${mode}`, result: 'logs',
-  note: 'Latest 250 saved analyses in this view. Missing fields and unclassified records are not assumed safe.',
+  note: mode === 'manual' ? 'Preliminary assessments. Status uses measured values only and does not confirm overall water safety.'
+    : 'Latest 250 saved analyses in this view. Missing fields and unclassified records are not assumed safe.',
   fields: [time('Recorded', 'recorded_at'), text('Farmer', 'full_name'), text('pH', 'ph'), text('Temp (\u00b0C)', 'temperature'), text('DO (mg/L)', 'dissolved_oxygen'),
-    text('Turbidity (NTU)', 'turbidity'), text('Best fish', 'best_fish'), text('Score', 'best_score'), status('Status', analysisStatus)]
+    text('Turbidity (NTU)', 'turbidity'), text('Best fish', 'best_fish'), text('Score', 'best_score'),
+    mode === 'manual' ? status('Measured status', manualStatus) : status('Status', analysisStatus)]
 });
 const waterSms: Report = {
   label: 'Fishpen water SMS', url: '/api/admin/water-sms', result: 'logs',

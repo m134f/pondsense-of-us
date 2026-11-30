@@ -39,7 +39,7 @@ export function AdminWaterQuality({ resource }: { resource: ReturnType<typeof us
     <header className="admin-quality-heading">
       <div>
         <h2 id="farmer-quality-heading"><Droplet size={20} aria-hidden="true" /> Farmer Water Quality Records</h2>
-        <p className="admin-muted">Latest assessment per farmer. Safe means the assessed values were in range.</p>
+        <p className="admin-muted">Statuses reflect measured values only. Manual assessments are preliminary and do not confirm overall water safety.</p>
       </div>
       {report && <p className="admin-muted">Last updated: <time dateTime={report.updatedAt}>{adminTime(report.updatedAt)}</time></p>}
     </header>
@@ -65,15 +65,15 @@ export function AdminWaterQuality({ resource }: { resource: ReturnType<typeof us
         </select>
       </div>
       <AdminTable label="Farmer water quality records"
-        headings={['Farmer', 'Current fishpen', 'Source', 'Latest status', 'Assessments', 'Last assessment (PHT)']}
+        headings={['Farmer', 'Current fishpen', 'Source', 'Latest measured status', 'Assessments', 'Last assessment (PHT)']}
         empty={report.farmers.length ? 'No farmer records match these filters.' : 'No farmer accounts yet.'}
         rows={visible.map(({ id, name, fishpenName, latest, counts }) => {
           const { tone, label } = statuses.find(item => item.key === (latest?.status ?? 'noData'))!;
           const SourceIcon = latest?.source === 'sensor' ? Radio : FileText;
           return { id, cells: [
             <strong>{name}</strong>, fishpenName || 'Unassigned',
-            latest ? <span className="admin-quality-source" data-source={latest.source}><SourceIcon size={15} aria-hidden="true" />{latest.source === 'sensor' ? 'Sensor' : 'Manual'}</span> : 'None',
-            <div className="admin-quality-status"><AdminBadge tone={tone}>{label}</AdminBadge>
+            latest ? <span className="admin-quality-source" data-source={latest.source}><SourceIcon size={15} aria-hidden="true" />{latest.source === 'sensor' ? 'Sensor' : 'Manual (preliminary)'}</span> : 'None',
+            <div className="admin-quality-status"><AdminBadge tone={tone}>{latest?.source === 'manual' && latest.status === 'safe' ? 'Measured values in range' : label}</AdminBadge>
               {latest && assessmentIsOutdated(latest, now) && <AdminBadge>Outdated</AdminBadge>}
             </div>,
             <div className="admin-quality-counts">

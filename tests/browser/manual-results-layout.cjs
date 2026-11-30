@@ -5,7 +5,7 @@ const fs = require('node:fs');
 
 const output = 'outputs/manual-analysis-reference';
 const widths = [320, 390, 768, 1024, 1440];
-const values = { ph: 9, temperature: 35, dissolvedOxygen: 2, turbidity: 250 };
+const values = { ph: 9, temperature: 35 };
 
 async function main() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -14,7 +14,7 @@ async function main() {
     const page = await browser.newPage({ serviceWorkers: 'block' });
     page.setDefaultTimeout(8_000);
     const button = name => page.getByRole('button', { name, exact: true });
-    const comparison = page.getByRole('heading', { name: 'Fish suitability ranking', exact: true });
+    const comparison = page.getByRole('heading', { name: 'Preliminary Fish Match', exact: true });
     const actions = page.getByRole('region', { name: 'Recommended actions', exact: true });
     let saveCount = 0;
     await page.route('**/api/**', async route => {
@@ -24,6 +24,8 @@ async function main() {
         assert.equal(path, '/api/readings');
         const input = req.postDataJSON();
         for (const [key, value] of Object.entries(values)) assert.equal(input[key], value);
+        assert.equal(Object.hasOwn(input, 'dissolvedOxygen'), false);
+        assert.equal(Object.hasOwn(input, 'turbidity'), false);
         saveCount += 1;
         return route.fulfill({ json: { saved: true, session: { id: String(saveCount), inputMode: 'manual', timestamp: '11/23/2026, 8:00:00 AM', ...values, ammonia: null, bestFish: '', score: null } } });
       }
@@ -44,7 +46,7 @@ async function main() {
       assert.equal(saveCount, beforeReview);
       await page.getByRole('checkbox', { name: 'I have checked the measurements with warnings.' }).check();
       await button('Confirm and analyze').click();
-      await page.getByText('4 of 4 measured', { exact: false }).waitFor();
+      await page.getByText('2 of 2 measured', { exact: false }).waitFor();
       assert.equal(saveCount, beforeReview + 1);
       await page.evaluate(() => { window.scrollTo(0, 0); return document.fonts.ready; });
       const capture = lang => page.screenshot({
@@ -57,34 +59,27 @@ async function main() {
         assert.ok(comparisonBox.y < actionsBox.y, `ranking before actions at ${width}px`);
         if (width >= 970) assert.ok(comparisonBox.y < 900, 'desktop ranking is above the fold');
         if (width >= 970) {
-          const summary = await page.getByRole('region', { name: /Water quality summary/ }).boundingBox();
+          const summary = await page.getByRole('region', { name: /Preliminary Assessment/ }).boundingBox();
           const form = await page.locator('form.manual-water-form').boundingBox();
           assert.equal(summary.y, form.y, 'form and summary align at the top');
           assert.ok(summary.width > form.width, 'summary column is wider');
           assert.ok(actionsBox.width >= summary.width + form.width, 'actions span both columns');
         }
-        await page.getByText('No suitable fish identified from the measured parameters').waitFor();
-        assert.equal(await page.getByText('0 of 4 measurements in range', { exact: true }).count(), 2);
+        await page.getByText('No match on measured parameters').waitFor();
+        assert.equal(await page.getByText('0 of 2 measurements in range', { exact: true }).count(), 2);
         const headers = actions.getByRole('tab');
-        assert.deepEqual(await headers.evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label'))), ['Dissolved Oxygen (DO), Critical', 'pH, Warning', 'Water Temperature, Warning']);
-        await page.getByRole('region', { name: /Water quality summary/ }).getByText('Not assessed', { exact: true }).waitFor();
+        assert.deepEqual(await headers.evaluateAll(tabs => tabs.map(tab => tab.getAttribute('aria-label'))), ['pH, Warning', 'Water Temperature, Warning']);
         const panel = actions.getByRole('tabpanel');
         assert.equal(await panel.count(), 1);
-        assert.equal(await actions.getByRole('tab', { selected: true }).getAttribute('aria-label'), 'Dissolved Oxygen (DO), Critical');
-        const oxygen = headers.first();
-        await oxygen.focus();
+        assert.equal(await actions.getByRole('tab', { selected: true }).getAttribute('aria-label'), 'pH, Warning');
+        const ph = headers.first();
+        await ph.focus();
         await page.keyboard.press('ArrowRight');
-        const ph = headers.nth(1);
-        assert.equal(await ph.getAttribute('aria-selected'), 'true');
-        await page.getByText(/start manual aeration now/i).waitFor();
-        await panel.getByText('References (3)').press('Enter');
-        await actions.getByRole('link', { name: /Yokogawa/ }).waitFor();
-        await headers.last().click();
         assert.equal(await headers.last().getAttribute('aria-selected'), 'true');
         await headers.last().press('Home');
-        assert.equal(await oxygen.getAttribute('aria-selected'), 'true');
+        assert.equal(await ph.getAttribute('aria-selected'), 'true');
         await panel.getByText('References (3)').press('Enter');
-        await actions.getByRole('link', { name: /LLDA/ }).waitFor();
+        await actions.getByRole('link', { name: /Yokogawa/ }).waitFor();
         await panel.getByText('References (3)').press('Space');
         await panel.getByText('Why does this matter?').press('Enter');
         await panel.getByText(/Manual Test in-range values/).waitFor();
@@ -102,10 +97,9 @@ async function main() {
         if (width <= 900) await button('Open menu').click();
         await button('Filipino').click();
         if (width <= 900) await page.keyboard.press('Escape');
-        await page.getByRole('heading', { name: 'Paunang ranggo ng mga isda' }).waitFor();
-        await page.getByText('4 sa 4 nasukat', { exact: false }).waitFor();
-        await page.getByRole('tab', { name: 'Natunaw na Oxygen (DO), Kritikal', selected: true }).waitFor();
-        await page.getByText(/paandarin agad nang mano-mano/).first().waitFor();
+        await page.getByRole('heading', { name: 'Paunang Tugma ng Isda' }).waitFor();
+        await page.getByText('2 sa 2 nasukat', { exact: false }).waitFor();
+        await page.getByRole('tab', { name: 'pH, Babala', selected: true }).waitFor();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no overflow in Filipino at ${width}px`);
         if (width === 390 || width === 1440) {
           await page.evaluate(() => window.scrollTo(0, 0));

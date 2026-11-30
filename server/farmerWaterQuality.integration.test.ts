@@ -5,11 +5,12 @@ import express from 'express';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 import { createAuthSession } from './auth';
 import { adminReportingRouter } from './routes/adminReporting';
+import { saveManualReading } from './services/ManualReadings';
 import { assessmentIsOutdated, type FarmerWaterReport } from '../src/lib/farmerWaterQuality';
 
 const port = Number(process.env.ADMIN_REPORTING_LOCAL_PORT);
 test('water quality aggregates persisted sources, retains attribution, and is admin-only', { skip: !port }, async () => {
-  const db = mysql.createPool({ host: '127.0.0.1', port, user: 'root', password: '', connectionLimit: 1, multipleStatements: true });
+  const db = mysql.createPool({ host: '127.0.0.1', port, user: 'root', password: '', timezone: 'Z', connectionLimit: 1, multipleStatements: true });
   let fixture: string | undefined;
   try {
     const [[instance]] = await db.query<RowDataPacket[]>('SELECT @@datadir AS datadir');
@@ -22,12 +23,14 @@ test('water quality aggregates persisted sources, retains attribution, and is ad
       CREATE TABLE owner_fishpen_assignments (owner_user_id INT PRIMARY KEY, fishpen_id INT);
       CREATE TABLE sms_fishpens (id INT PRIMARY KEY, owner_user_id INT, name VARCHAR(100));
       CREATE TABLE water_readings (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT, input_mode VARCHAR(10), recorded_at DATETIME,
-        ph DECIMAL(4,2), temperature DECIMAL(5,2), dissolved_oxygen DECIMAL(5,2), turbidity DECIMAL(8,2), ammonia DECIMAL(7,3));
+        ph DECIMAL(4,2), temperature DECIMAL(5,2), dissolved_oxygen DECIMAL(5,2), turbidity DECIMAL(8,2), ammonia DECIMAL(7,3),
+        best_fish VARCHAR(100), best_score INT, confidence VARCHAR(20), status VARCHAR(20));
       CREATE TABLE hardware_assignments (id INT PRIMARY KEY, owner_user_id INT, ended_at DATETIME);
       CREATE TABLE sensor_telemetry (id INT PRIMARY KEY, owner_user_id INT, assignment_id INT, sampled_at DATETIME, recorded_at DATETIME,
         ph DECIMAL(4,2), temperature_c DECIMAL(5,2), dissolved_oxygen DECIMAL(5,2), turbidity_ntu DECIMAL(8,2), water_contact_confirmed BOOLEAN);
       INSERT INTO users VALUES (1,'Test admin','admin',NULL), (2,'Original owner','farmer',NULL),
-        (3,'Other owner','farmer',NULL), (4,'Manual farmer','farmer',NULL), (5,'Demo','farmer','+639000000000');
+        (3,'Other owner','farmer',NULL), (4,'Manual farmer','farmer',NULL), (5,'Demo','farmer','+639000000000'),
+        (6,'Two-parameter manual farmer','farmer',NULL);
       INSERT INTO admin_security VALUES (1,1,TRUE);
       INSERT INTO admin_credentials VALUES (21,1,NULL);
       INSERT INTO sms_fishpens VALUES (10,2,'Current pen');
@@ -45,6 +48,11 @@ test('water quality aggregates persisted sources, retains attribution, and is ad
         (4,2,NULL,UTC_TIMESTAMP()+INTERVAL 1 HOUR,UTC_TIMESTAMP()-INTERVAL 1 SECOND,9.4,NULL,NULL,NULL,TRUE);`);
     await db.query(`INSERT INTO water_readings (user_id,input_mode,recorded_at,ph) VALUES ?`,
       [Array.from({ length: 1000 }, () => [2, 'manual', '2020-01-01 00:00:00', 7])]);
+
+    const sampledAt = new Date(Math.floor((Date.now() - 2_000) / 1000) * 1000);
+    const saved = await saveManualReading(db, 6, { ph: 7.2, temperature: 28 }, sampledAt);
+    assert.ok(saved);
+    assert.deepEqual([saved.ph, saved.temperature, saved.dissolvedOxygen, saved.turbidity], [7.2, 28, null, null]);
 
     const app = express();
     app.get('/session/:role', (req, res) => {
@@ -65,7 +73,7 @@ test('water quality aggregates persisted sources, retains attribution, and is ad
       assert.equal(result.status, 200, await result.clone().text());
       assert.equal(result.headers.get('cache-control'), 'no-store');
       const report = await result.json() as FarmerWaterReport;
-      assert.deepEqual(report.totals, { safe: 0, warning: 1, critical: 1, noData: 1 });
+      assert.deepEqual(report.totals, { safe: 1, warning: 1, critical: 1, noData: 1 });
       const byId = new Map(report.farmers.map(row => [row.id, row]));
       assert.deepEqual(byId.get(2)?.counts, { safe: 1001, warning: 1, critical: 0 });
       assert.equal(byId.get(2)?.latest?.source, 'sensor');
@@ -75,6 +83,11 @@ test('water quality aggregates persisted sources, retains attribution, and is ad
       assert.equal(byId.get(4)?.latest?.source, 'manual');
       assert.equal(assessmentIsOutdated(byId.get(4)!.latest!, Date.now()), true);
       assert.equal(byId.has(5), false);
+      assert.equal(byId.get(6)?.latest?.source, 'manual');
+      assert.equal(byId.get(6)?.latest?.status, 'safe');
+      assert.deepEqual(byId.get(6)?.counts, { safe: 1, warning: 0, critical: 0 });
+      const [[manualRow]] = await db.query<RowDataPacket[]>('SELECT dissolved_oxygen, turbidity FROM water_readings WHERE user_id = 6');
+      assert.deepEqual({ ...manualRow }, { dissolved_oxygen: null, turbidity: null });
       assert.ok(!JSON.stringify(report).includes('turbidity'));
     } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
   } finally {

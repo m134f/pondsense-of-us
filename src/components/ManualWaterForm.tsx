@@ -1,14 +1,12 @@
 import { useRef, useState } from "react";
 import { Activity, LoaderCircle } from "lucide-react";
 import type { FishSpecies, WaterParams } from "../types";
-import { isManualDecimalDraft, manualParameters, manualWarnings, validateManual } from '../lib/manualValidation';
+import { isManualDecimalDraft, manualAnalysisParameters, manualWarnings, validateManual } from '../lib/manualValidation';
 import { showSuccessToast } from '../lib/actionAlerts';
 
 const fields = {
   ph: { en: 'pH', tl: 'pH', unit: '' },
-  temperature: { en: 'Temperature', tl: 'Temperatura', unit: '\u00b0C' },
-  dissolvedOxygen: { en: 'Dissolved Oxygen', tl: 'Natunaw na Oxygen', unit: 'mg/L' },
-  turbidity: { en: 'Calibrated Turbidity', tl: 'Calibrated na Labo ng Tubig', unit: 'NTU' }
+  temperature: { en: 'Temperature', tl: 'Temperatura', unit: '\u00b0C' }
 };
 
 export function ManualWaterForm({ lang, onAnalyze, fish = [] }: { fish?: FishSpecies[]; lang: "en" | "tl"; onAnalyze: (values: Partial<WaterParams>, saveTime: string) => void | Promise<void> }) {
@@ -29,9 +27,9 @@ export function ManualWaterForm({ lang, onAnalyze, fish = [] }: { fish?: FishSpe
   const validation = validateManual(draft);
   const warnings = manualWarnings(validation.values, fish);
   const numericMessage = lang === 'tl' ? 'Numero lamang ang ilagay, halimbawa 7.2.' : 'Enter numbers only, for example 7.2.';
-  const rangeMessage = (key: typeof manualParameters[number], range: string) =>
+  const rangeMessage = (key: typeof manualAnalysisParameters[number], range: string) =>
     `${lang === 'tl' ? 'Maglagay ng numero sa pagitan ng' : 'Enter a number between'} ${range}${fields[key].unit ? ` ${fields[key].unit}` : ''}.`;
-  const focusField = (key: typeof manualParameters[number]) =>
+  const focusField = (key: typeof manualAnalysisParameters[number]) =>
     form.current?.querySelector<HTMLInputElement>(`#manual-${key}`)?.focus();
   const notify = async (title: string, message: string, icon: 'warning' | 'error', focus: () => void) => {
     alertOpen.current = true;
@@ -64,7 +62,7 @@ export function ManualWaterForm({ lang, onAnalyze, fish = [] }: { fish?: FishSpe
     if (submitting.current || alertOpen.current || saved) return;
     setError('');
     setFieldErrors(validation.errors);
-    const invalid = manualParameters.find(key => numericErrors[key] || validation.errors[key]);
+    const invalid = manualAnalysisParameters.find(key => numericErrors[key] || validation.errors[key]);
     if (invalid) {
       const message = numericErrors[invalid] ? numericMessage : rangeMessage(invalid, validation.errors[invalid]!);
       await notify(lang === 'tl' ? `Itama ang ${fields[invalid][lang]}` : `Check ${fields[invalid][lang]}`, message, 'warning', () => focusField(invalid));
@@ -79,7 +77,7 @@ export function ManualWaterForm({ lang, onAnalyze, fish = [] }: { fish?: FishSpe
     if (!review) { setReview(true); setError(''); return; }
     if (warnings.length && !confirmed) return;
     const values = validation.values;
-    const key = manualParameters.map(field => values[field] ?? '').join('|');
+    const key = manualAnalysisParameters.map(field => values[field] ?? '').join('|');
     if (pending.current?.key !== key) pending.current = { key, time: new Date(Math.floor(Date.now() / 1000) * 1000).toISOString() };
     submitting.current = true;
     setBusy(true); setError("");
@@ -103,7 +101,7 @@ export function ManualWaterForm({ lang, onAnalyze, fish = [] }: { fish?: FishSpe
     <h2 className="text-lg font-bold">{lang === "tl" ? "Manu-manong pagsusuri" : "Manual water analysis"}</h2>
     <p className="text-sm text-slate-600">{lang === "tl" ? "Ilagay ang aktuwal na sukat. Iwanang blangko ang hindi nasukat." : "Enter actual measurements. Leave unmeasured fields blank."}</p>
     <div className="manual-measurement-fields">
-    {manualParameters.map(key => ({ ...fields[key], key, rangeError: fieldErrors[key] })).map(field => <div key={field.key} className="min-w-0 text-sm">
+    {manualAnalysisParameters.map(key => ({ ...fields[key], key, rangeError: fieldErrors[key] })).map(field => <div key={field.key} className="min-w-0 text-sm">
       <label className="block font-semibold" htmlFor={`manual-${field.key}`}>{field[lang]} {field.unit && <span className="font-normal text-slate-500">({field.unit})</span>}</label>
       <input id={`manual-${field.key}`} type="text" inputMode="decimal" pattern="[0-9]*[.,]?[0-9]*" autoComplete="off" spellCheck={false} disabled={busy || review} aria-invalid={!!fieldErrors[field.key] || !!numericErrors[field.key]} aria-describedby={[fieldErrors[field.key] && `manual-error-${field.key}`, numericErrors[field.key] && `manual-numeric-${field.key}`].filter(Boolean).join(' ') || undefined}
         className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-base focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-100"
@@ -119,7 +117,6 @@ export function ManualWaterForm({ lang, onAnalyze, fish = [] }: { fish?: FishSpe
       {review && warnings.includes(field.key) && <span className="mt-1 block text-amber-800">{lang === 'tl' ? 'Babala: Labas ito sa inirerekomendang saklaw ng ilang isda. Suriin muli ang sukat.' : 'Warning: Outside the recommended range for some fish species. Please check your measurement.'}</span>}
     </div>)}
     </div>
-    <p className="text-sm text-slate-600">{lang === 'tl' ? 'Sa labo ng tubig, ilagay lamang ang NTU mula sa calibrated na metro. Huwag maglagay ng tantiya.' : 'For turbidity, enter only an NTU reading from a calibrated meter. Leave it blank if you only have an estimate.'}</p>
     {review && <div className="space-y-3 border-t pt-3"><p className="font-semibold">{lang === 'tl' ? 'Suriin ang mga sukat sa itaas bago magpatuloy.' : 'Review the measurements above before continuing.'}</p>{warnings.length > 0 && <label className="flex min-h-11 items-center gap-3"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />{lang === 'tl' ? 'Sinuri ko muli ang mga sukat na may babala.' : 'I have checked the measurements with warnings.'}</label>}<button type="button" className="soft-button" disabled={busy} onClick={() => { setReview(false); setConfirmed(false); }}>{lang === 'tl' ? 'Itama ang mga sukat' : 'Edit measurements'}</button></div>}
     {edited && !review && <p className="text-sm text-slate-600">{lang === "tl" ? "Hindi pa nai-save ang mga sukat." : "Measurements not saved yet."}</p>}
     {saved && <p role="status" className="text-sm text-teal-800">{lang === 'tl' ? 'Nai-save ang manual test sa Session History.' : 'Manual test saved to Session History.'}</p>}
