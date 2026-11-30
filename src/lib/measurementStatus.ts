@@ -7,11 +7,11 @@ export function parameterStatus(key: keyof WaterParams, value: number): AlertLev
   if (key === 'temperature') return value < 25 || value > 32 ? 'warning' : 'safe';
   if (key === 'dissolvedOxygen') return value < 3 ? 'critical' : value < 5 ? 'warning' : 'safe';
   if (key === 'turbidity') return classifyTurbidity(value, 'verified', proposedTurbidityRule);
-  return value > 0.1 ? 'critical' : value > 0.05 ? 'warning' : 'safe';
+  return null;
 }
 
 export function measuredStatus(values: Partial<{ [K in keyof WaterParams]: number | null }>): AlertLevel | 'partial' {
-  const keys: (keyof WaterParams)[] = ['ph', 'temperature', 'dissolvedOxygen', 'turbidity', 'ammonia'];
+  const keys: (keyof WaterParams)[] = ['ph', 'temperature', 'dissolvedOxygen', 'turbidity'];
   const statuses = keys.filter(key => typeof values[key] === 'number' && Number.isFinite(values[key]))
     .map(key => parameterStatus(key, values[key]!)).filter(status => status !== null);
   if (!statuses.length) return 'partial';

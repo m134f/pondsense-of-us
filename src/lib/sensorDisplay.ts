@@ -1,7 +1,7 @@
-import { estimateTurbidity } from './turbidityEstimate';
+import { chartValue } from './waterGuidelines';
 
-export function sensorTurbidityValue(telemetry: { turbidityNtu: number | null; voltage: number | null }) {
-  return telemetry.turbidityNtu ?? estimateTurbidity(telemetry.voltage).ntu;
+export function sensorTurbidityValue(telemetry: { turbidityNtu: number | null; turbidityEstimated?: boolean }) {
+  return chartValue('turbidity', telemetry.turbidityNtu, telemetry.turbidityEstimated);
 }
 
 type SensorTimes = { recordedAt: string; sampledAt?: string | null; receivedAt?: string };

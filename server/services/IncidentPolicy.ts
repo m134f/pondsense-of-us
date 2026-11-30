@@ -1,4 +1,4 @@
-import { recommend, referenceThresholds, type Measurements, type Parameter } from '../../src/lib/recommendations';
+import { parameters, recommend, referenceThresholds, type Measurements, type Parameter } from '../../src/lib/recommendations';
 
 export const SNAPSHOT_MAX_AGE_MS = 30_000;
 export const SNAPSHOT_MAX_GAP_MS = 60_000;
@@ -17,7 +17,7 @@ export type IncidentState = {
 export const emptyIncidentState = (): IncidentState => ({ lastAt: null, counts: {}, confirmed: [], everCritical: [], recoverySince: null });
 
 export function sensorSnapshot(measurements: Measurements, now = Date.now()) {
-  const times = Object.values(measurements).filter(m => m?.value !== null && m?.value !== undefined).map(m => Date.parse(m?.recordedAt || ''));
+  const times = parameters.map(key => measurements[key]).filter(m => m?.value !== null && m?.value !== undefined).map(m => Date.parse(m?.recordedAt || ''));
   if (!times.length || times.some(time => !Number.isFinite(time) || time > now + 5000 || now - time > SNAPSHOT_MAX_AGE_MS) || new Set(times).size !== 1) return null;
   const at = times[0];
   const states = recommend(measurements, referenceThresholds, now);
@@ -46,12 +46,12 @@ export function advanceIncident(previous: IncidentState, snapshot: NonNullable<R
 export function chooseNotification(kind: 'initial' | 'update' | 'reminder', previous: Array<{ kind: string; at: number; status: string }>, now: number) {
   const active = previous.filter(item => item.status !== 'cancelled');
   const daily = active.filter(item => now - item.at < ROLLING_DAY_MS);
-  if (kind === 'initial') return !active.some(item => item.kind === 'initial');
   if (kind === 'update') {
     const updates = daily.filter(item => item.kind === 'update');
     return updates.length < 2 && (!updates.length || now - Math.max(...updates.map(item => item.at)) >= UPDATE_INTERVAL_MS);
   }
   const routine = daily.filter(item => item.kind === 'initial' || item.kind === 'reminder');
-  const lastRoutine = active.filter(item => item.kind === 'initial' || item.kind === 'reminder').at(-1);
-  return routine.length < 3 && Boolean(lastRoutine && now - lastRoutine.at >= ROUTINE_INTERVAL_MS);
+  if (routine.length >= 3) return false;
+  // The caller checks whether this incident already has an initial notification.
+  return kind === 'initial' || !routine.length || now - Math.max(...routine.map(item => item.at)) >= ROUTINE_INTERVAL_MS;
 }

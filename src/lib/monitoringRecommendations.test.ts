@@ -8,7 +8,7 @@ const sensor: Recommendation = { parameter: 'ph', value: 7, source: 'sensor', re
 const now = Date.parse(sample) + 5_000;
 const snapshot = { sampledAt: sample, recordedAt: sample, receivedAt: sample, ph: 5, temperatureC: 35, turbidityNtu: 210 };
 
-test('manual results and previous sensor records remain separate from the displayed snapshot; ammonia is history only', () => {
+test('manual and previous sensor records remain separate and retired parameters are hidden', () => {
   const manual = { ...sensor, source: 'manual' as const, parameter: 'temperature' as const };
   const previous = { ...sensor, recordedAt: '2026-11-22T07:59:59Z' };
   const historicalAmmonia = { ...manual, parameter: 'ammonia' as const };

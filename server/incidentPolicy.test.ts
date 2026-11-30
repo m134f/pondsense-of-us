@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advanceIncident, chooseNotification, emptyIncidentState, sensorSnapshot, RECOVERY_MS, ROUTINE_INTERVAL_MS, UPDATE_INTERVAL_MS } from './services/IncidentPolicy';
+import { advanceIncident, chooseNotification, emptyIncidentState, sensorSnapshot, RECOVERY_MS, ROLLING_DAY_MS, ROUTINE_INTERVAL_MS, UPDATE_INTERVAL_MS } from './services/IncidentPolicy';
 import { sensorSmsMeasurements } from './services/FishpenSms';
 
 const base = Date.parse('2026-11-21T01:00:00.000Z');
-function sample(at: number, values: { ph: number; temperature?: number; dissolvedOxygen?: number; ammonia?: number }, verified = ['ph', 'temperature', 'dissolvedOxygen', 'ammonia']) {
+function sample(at: number, values: { ph: number; temperature?: number; dissolvedOxygen?: number }, verified = ['ph', 'temperature', 'dissolvedOxygen']) {
   return sensorSnapshot(sensorSmsMeasurements(values, { sampledAt: new Date(at).toISOString(), verifiedParameters: verified }), at);
 }
 
@@ -29,13 +29,16 @@ test('invalid, unverified and stale sensor readings cannot trigger; replay and g
 });
 
 test('simultaneous critical parameters combine and new critical condition requires confirmation', () => {
-  const first = advanceIncident(emptyIncidentState(), sample(base, { ph: 5, dissolvedOxygen: 2 })!)!;
-  const second = advanceIncident(first.state, sample(base + 10_000, { ph: 5, dissolvedOxygen: 2 })!)!;
-  assert.deepEqual(new Set(second.state.confirmed), new Set(['ph', 'dissolvedOxygen']));
-  const third = advanceIncident(second.state, sample(base + 20_000, { ph: 5, dissolvedOxygen: 2, ammonia: 0.2 })!)!;
+  const first = advanceIncident(emptyIncidentState(), sample(base, { ph: 5 })!)!;
+  const second = advanceIncident(first.state, sample(base + 10_000, { ph: 5 })!)!;
+  assert.deepEqual(second.state.confirmed, ['ph']);
+  const third = advanceIncident(second.state, sample(base + 20_000, { ph: 5, dissolvedOxygen: 2 })!)!;
   assert.deepEqual(third.newlyConfirmed, []);
-  const fourth = advanceIncident(third.state, sample(base + 30_000, { ph: 5, dissolvedOxygen: 2, ammonia: 0.2 })!)!;
-  assert.deepEqual(fourth.newlyConfirmed, ['ammonia']);
+  const fourth = advanceIncident(third.state, sample(base + 30_000, { ph: 5, dissolvedOxygen: 2 })!)!;
+  assert.deepEqual(fourth.newlyConfirmed, ['dissolvedOxygen']);
+  assert.deepEqual(fourth.state.confirmed, ['ph', 'dissolvedOxygen']);
+  const legacy = { ph: 7, ammonia: 0.2 };
+  assert.deepEqual(sample(base, legacy, ['ph', 'ammonia'])?.critical, []);
 });
 
 test('recovery needs 30 continuous minutes of valid noncritical readings', () => {
@@ -65,4 +68,19 @@ test('routine and update attempts have separate rolling budgets and spacing', ()
   assert.equal(chooseNotification('update', [update], base + 1000 + UPDATE_INTERVAL_MS), true);
   assert.equal(chooseNotification('update', [update, prior('update', base + 1000 + UPDATE_INTERVAL_MS)], base + 2 * UPDATE_INTERVAL_MS + 1000), false);
   assert.equal(chooseNotification('update', [update, prior('update', base + 1000 + UPDATE_INTERVAL_MS)], base + 24 * 60 * 60_000 + 1000), true);
+});
+
+test('new incidents share the routine budget, and old or cancelled alerts do not block them', () => {
+  const now = base + ROLLING_DAY_MS;
+  const attempts = [
+    { kind: 'initial', at: base + 1, status: 'accepted' },
+    { kind: 'reminder', at: base + ROUTINE_INTERVAL_MS, status: 'unknown' },
+    { kind: 'initial', at: base + 2 * ROUTINE_INTERVAL_MS, status: 'failed' },
+    { kind: 'update', at: base + 2 * ROUTINE_INTERVAL_MS, status: 'accepted' }
+  ];
+  assert.equal(chooseNotification('initial', attempts, now), false);
+  assert.equal(chooseNotification('initial', attempts, now + 1), true);
+  assert.equal(chooseNotification('initial', attempts.map(item => item.status === 'failed' ? { ...item, status: 'cancelled' } : item), now), true);
+  assert.equal(chooseNotification('initial', attempts, now + ROLLING_DAY_MS), true);
+  assert.equal(chooseNotification('reminder', [], now + ROLLING_DAY_MS), true);
 });

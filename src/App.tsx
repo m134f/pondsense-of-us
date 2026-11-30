@@ -3,7 +3,7 @@ import { confirmAction, showErrorToast, showSuccessToast, showWarningToast } fro
 import { historyRecordDay, historyTimestamp, manilaDay, resolveHistoryRange, type HistoryPeriod } from './lib/historyDates';
 import { upsertRecentHistoryRecord } from './lib/historyRecords';
 import { sensorTurbidityValue, compareSensorSamples, sensorConnectionState } from './lib/sensorDisplay';
-import { estimateTurbidity, turbidityValidityLabel } from './lib/turbidityEstimate';
+import { turbidityOutput } from './lib/turbidityOutput';
 import { classifyTurbidity, parseTurbidityThresholds, turbidityStatusLabel, type TurbidityAlertRule } from './lib/turbidityAlert';
 import { SessionLoading } from './components/SessionLoading';
 import { apiErrorMessage } from './lib/apiError';
@@ -125,7 +125,6 @@ type SensorAnalysisState = {
   status: "waiting" | "complete";
   secondsRemaining: number;
   turbidity: number | null;
-  isEstimated: boolean;
   recordedAt: string;
 };
 
@@ -134,7 +133,6 @@ const defaultParams: WaterParams = {
   temperature: 28,
   dissolvedOxygen: 7,
   turbidity: 30,
-  ammonia: 0.02
 };
 
 const SENSOR_ANALYSIS_DELAY_MS = 5_000;
@@ -144,7 +142,6 @@ const parameterMeta = [
   { key: "temperature", label: { en: "Temperature", tl: "Temperatura" }, min: 10, max: 40, step: 0.5, unit: "°C", safe: "25-32°C" },
   { key: "dissolvedOxygen", label: { en: "Dissolved Oxygen (DO)", tl: "Dissolved Oxygen (DO)" }, min: 0, max: 15, step: 0.1, unit: " mg/L", safe: "5-8 mg/L" },
   { key: "turbidity", label: { en: "Turbidity", tl: "Labo ng Tubig" }, min: 0, max: 500, step: 1, unit: " NTU", safe: "25-100 NTU" },
-  { key: "ammonia", label: { en: "Ammonia (NH3)", tl: "Ammonia (NH3)" }, min: 0, max: 0.5, step: 0.005, unit: " mg/L", safe: "0-0.05 mg/L" }
 ] as const satisfies ReadonlyArray<{
   key: keyof WaterParams;
   label: Record<Lang, string>;
@@ -299,11 +296,11 @@ const fishGuideCopy: Record<string, Record<Lang, { description: string; guide: s
   catfish: {
     en: {
       description: "Resilient fish that tolerates lower oxygen better than many species.",
-      guide: "Keep ammonia controlled and avoid overfeeding. Maintain pond cleanliness."
+      guide: "Avoid overfeeding and keep the pond clean."
     },
     tl: {
       description: "Matibay na isda na mas nakakayanan ang mababang oxygen kaysa sa ibang species.",
-      guide: "Kontrolin ang ammonia at iwasan ang sobrang pagpapakain. Panatilihing malinis ang paligid ng palaisdaan."
+      guide: "Iwasan ang sobrang pagpapakain. Panatilihing malinis ang paligid ng palaisdaan."
     }
   },
   "common-carp": {
@@ -349,21 +346,21 @@ const fishGuideCopy: Record<string, Record<Lang, { description: string; guide: s
   snakehead: {
     en: {
       description: "Air-breathing freshwater fish that can tolerate difficult conditions.",
-      guide: "Still manage ammonia and avoid heavy organic waste accumulation."
+      guide: "Avoid a buildup of organic waste."
     },
     tl: {
       description: "Freshwater fish na nakakahinga ng hangin at nakakayanan ang mas mahirap na kondisyon.",
-      guide: "Kailangan pa ring kontrolin ang ammonia at iwasan ang sobrang organic waste."
+      guide: "Iwasan ang pag-ipon ng organikong basura."
     }
   },
   "red-tilapia": {
     en: {
       description: "Marketable tilapia hybrid with similar needs to Nile tilapia.",
-      guide: "Maintain warm water and consistent feeding, but pause feeding when ammonia rises."
+      guide: "Maintain warm water and monitor feeding."
     },
     tl: {
       description: "Tilapia hybrid na maganda ang halaga sa merkado at kahawig ng pangangailangan ng Nile tilapia.",
-      guide: "Panatilihing mainit at stable ang tubig, pero ihinto muna ang pagpapakain kapag tumaas ang ammonia."
+      guide: "Panatilihing mainit at stable ang tubig at bantayan ang pagpapakain."
     }
   }
 };
@@ -381,14 +378,10 @@ const phraseTl: Record<string, string> = {
   "Reduce feeding": "Bawasan ang pagpapakain",
   "Clean nets or cage area": "Linisin ang lambat o cage area",
   "Observe fish behavior closely": "Bantayang mabuti ang kilos ng isda",
-  "Critical Ammonia": "Kritikal na Ammonia",
-  "Ammonia is high enough to stress or kill fish.": "Mataas ang ammonia at maaari itong magdulot ng stress o pagkamatay ng isda.",
   "Stop feeding for 24-48 hours": "Itigil ang pagpapakain sa loob ng 24-48 oras",
   "Remove organic waste": "Alisin ang organic waste",
   "Improve aeration": "Pagbutihin ang aeration",
   "Consult BFAR/LGU before treatment": "Kumonsulta sa BFAR/LGU bago mag-treatment",
-  "Ammonia Warning": "Babala sa Ammonia",
-  "Ammonia is above the preferred safe range.": "Mas mataas ang ammonia kaysa sa preferred safe range.",
   "Remove leftover feeds and organic waste": "Alisin ang natirang pagkain at organic waste",
   "Monitor again after several hours": "Sukatin ulit makalipas ang ilang oras",
   "High Turbidity": "Mataas na Labo ng Tubig",
@@ -407,8 +400,6 @@ const phraseTl: Record<string, string> = {
   "Temperature may reduce feeding response and oxygen availability.": "Maaaring pababain ng temperatura ang gana sa pagkain at available oxygen.",
   "Avoid fish handling": "Iwasang hawakan o galawin ang isda",
   "Improve water circulation": "Pagbutihin ang daloy ng tubig",
-  "Combined DO + Ammonia Risk": "Pinagsamang Panganib ng DO + Ammonia",
-  "Low oxygen combined with ammonia creates a serious stress condition.": "Ang mababang oxygen na may ammonia ay nagdudulot ng seryosong stress condition.",
   "Stop feeding immediately": "Agad na ihinto ang pagpapakain",
   "Maximize aeration": "I-maximize ang aeration",
   "Contact BFAR/LGU for emergency guidance": "Makipag-ugnayan sa BFAR/LGU para sa emergency guidance",
@@ -419,7 +410,7 @@ const phraseTl: Record<string, string> = {
   "Water Quality Warning": "Babala sa Kalidad ng Tubig",
   "One or more readings require immediate action. Follow the corrective steps below.": "May sukatan na kailangan ng agarang aksyon. Sundin ang mga hakbang sa ibaba.",
   "Some readings are outside the ideal range. Monitor closely and apply the recommended actions.": "May ilang sukatan na wala sa tamang saklaw. Bantayan at sundin ang rekomendasyon.",
-  "Pause or reduce feeding because ammonia or oxygen is not safe.": "Ihinto o bawasan ang pagpapakain dahil hindi ligtas ang ammonia o oxygen.",
+  "Pause or reduce feeding because dissolved oxygen is low.": "Ihinto o bawasan ang pagpapakain dahil mababa ang dissolved oxygen.",
   "It is feeding time. Feed gradually and remove leftovers.": "Oras na ng pagpapakain. Dahan-dahang magpakain at alisin ang tira.",
   "Not feeding time. Next windows: 6:00-8:00 AM or 4:00-6:00 PM.": "Hindi oras ng pagpapakain. Susunod: 6:00-8:00 AM o 4:00-6:00 PM."
 };
@@ -437,7 +428,6 @@ function fishCareGuide(fish: FishSpecies, lang: Lang) {
 }
 
 function valueText(key: keyof WaterParams, value: number) {
-  if (key === "ammonia") return value.toFixed(3);
   if (key === "ph") return value.toFixed(1);
   return value.toFixed(1);
 }
@@ -457,11 +447,8 @@ function historyStatus(row: SessionRecord) {
   return measuredStatus({ ...row, turbidity: chartValue('turbidity', row.turbidity, row.turbidityEstimated) });
 }
 
-const farmerHistoryParameters = parameterMeta.filter(meta => meta.key !== "ammonia");
-
 function isPartialSession(row: SessionRecord) {
-  return (row.inputMode === 'manual' && row.ammonia == null) ||
-    farmerHistoryParameters.some(meta => meta.key === 'turbidity'
+  return parameterMeta.some(meta => meta.key === 'turbidity'
       ? chartValue('turbidity', row.turbidity, row.turbidityEstimated) === null
       : row[meta.key] == null);
 }
@@ -744,7 +731,8 @@ export default function App() {
       temperature: sensorTelemetry.temperatureC,
       dissolvedOxygen: sensorTelemetry.dissolvedOxygen ?? null,
       turbidity: sensorTelemetry.turbidityNtu,
-      ammonia: null,
+      turbidityVoltage: sensorTelemetry.voltage,
+      turbidityRaw: sensorTelemetry.rawValue,
       bestFish: "",
       score: null
     };
@@ -923,7 +911,6 @@ export default function App() {
       temperature: analysisParams.temperature,
       dissolvedOxygen: analysisParams.dissolvedOxygen,
       turbidity: analysisParams.turbidity,
-      ammonia: analysisParams.ammonia,
       bestFish: analysisBest.fish.name,
       score: analysisBest.score,
       confidence: analysisBest.confidence,
@@ -962,7 +949,6 @@ export default function App() {
     }
     const readingKey = `${sensorTelemetry.deviceName}:${sensorTelemetry.recordedAt}`;
     const turbidity = sensorTurbidityValue(sensorTelemetry);
-    const isEstimated = sensorTelemetry.turbidityNtu === null;
 
     if (sensorAutoTimerRef.current !== null || lastAutoReadingRef.current === readingKey) return;
 
@@ -972,7 +958,6 @@ export default function App() {
       status: "waiting",
       secondsRemaining: Math.ceil(SENSOR_ANALYSIS_DELAY_MS / 1_000),
       turbidity,
-      isEstimated,
       recordedAt: sensorTelemetry.recordedAt
     });
 
@@ -990,7 +975,6 @@ export default function App() {
         status: "complete",
         secondsRemaining: 0,
         turbidity,
-        isEstimated,
         recordedAt: sensorTelemetry.recordedAt
       });
     }, SENSOR_ANALYSIS_DELAY_MS);
@@ -1012,7 +996,7 @@ export default function App() {
 
   const exportCsv = (filtered: SessionRecord[]) => {
     const rows = [
-      ["Date/Time", "pH", "Temp", "DO", "Turbidity", "Best Fish / Preliminary Match", "Score / Measured Fit", "Measured Parameter Status", "Coverage", "Turbidity quality"],
+      ["Date/Time", "pH", "Temp", "DO", "Turbidity (NTU)", "Best Fish / Preliminary Match", "Score / Measured Fit", "Measured Parameter Status", "Coverage", "Turbidity output"],
       ...filtered.map((row) => [
         row.timestamp,
         row.ph,
@@ -1023,7 +1007,7 @@ export default function App() {
         historyFishDisplay(row, fishDb, 'en').score,
         historyStatus(row),
         isPartialSession(row) ? 'Partial - measured parameters only' : 'Complete',
-        historyTurbidityQuality(row, 'en')
+        historyTurbidityText(row)
       ])
     ];
     const csv = rows.map(row => row.map(csvCell).join(',')).join('\n');
@@ -1422,11 +1406,11 @@ function AnalysisEmptyState({ sensorAnalysis, hasSensor }: { sensorAnalysis: Sen
       </h2>
       {sensorAnalysis?.status === "waiting" ? (
         <p className="mt-3 max-w-xl text-sm font-medium leading-6 text-slate-600">
-          Turbidity is being read live. Waiting {sensorAnalysis.secondsRemaining} seconds for the first sensor-only result. The other four parameters are not measured by this ESP32.
+          Turbidity is being read live. Waiting {sensorAnalysis.secondsRemaining} seconds for the first sensor-only result.
         </p>
       ) : (
         <p className="mt-3 max-w-xl text-sm font-medium leading-6 text-slate-600">
-          {hasSensor ? "Only turbidity is connected. The live trend above shows that sensor; pH, temperature, oxygen, and ammonia have no sensor readings yet. For a full decision-support analysis, enter measured values for all five parameters and press Analyze." : "Enter measured pH, temperature, dissolved oxygen, turbidity, and ammonia values, then press Analyze Water Quality."}
+          {hasSensor ? "Review the available sensor readings above or enter measured values for a manual test." : "Enter measured pH, temperature, dissolved oxygen, or turbidity values, then press Analyze Water Quality."}
         </p>
       )}
     </section>
@@ -1545,14 +1529,7 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, rul
     : hardwareAssigned === false ? (tl ? 'Walang nakatalagang ESP32' : 'No monitoring device is currently assigned to your fishpen.')
       : telemetry ? (online ? 'Online' : 'Offline') : (tl ? 'Wala pang upload' : 'No upload yet');
   const sampleTime = telemetry ? Date.parse(telemetry.sampledAt ?? telemetry.recordedAt) : NaN;
-  const estimate = estimateTurbidity(telemetry?.voltage);
-  const estimated = values.turbidity === null && (telemetry?.turbidityNtu == null || telemetry?.turbidityEstimated);
-  const fallback = telemetry?.turbidityEstimated ? chartValue('turbidity', telemetry.turbidityNtu) : estimate.ntu;
-  const estimatedValidity = telemetry?.turbidityEstimated ? 'uncalibrated' : estimate.validity;
-  const turbidityValidity = estimated ? estimatedValidity : values.turbidity === null ? 'invalid' : 'verified';
-  const preview = classifyTurbidity(estimated ? fallback : values.turbidity, turbidityValidity, rule, 'preview');
-  const turbidityQuality = values.turbidity !== null ? 'Calibrated' : estimated && fallback !== null ? (tl ? 'Tantya' : 'Estimated') : null;
-  const qualityNote = turbidityQuality && (live ? turbidityQuality : `${turbidityQuality} · ${tl ? 'Lumang sukat' : 'Stale'}`);
+  const preview = live ? classifyTurbidity(values.turbidity, 'verified', rule, 'preview') : null;
   const Condition = tone === 'safe' ? Check : tone === 'neutral' ? Activity : AlertTriangle;
   return <section className="dashboard-monitor" aria-label={tl ? 'Kasalukuyang mga sukat' : 'Current measurements'}>
     <div className="dashboard-monitor-grid">
@@ -1562,17 +1539,20 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, rul
       </div>
       {suitabilityParameters.map(key => {
         const info = monitorLabels[key];
-        const value = key === 'turbidity' && estimated ? fallback : values[key];
+        const value = values[key];
+        const output = key === 'turbidity' ? turbidityOutput(null, telemetry?.voltage, telemetry?.rawValue) : '\u2014';
         const status = live ? statuses[key] : null;
         const provisional = key === 'turbidity' && !status ? preview : null;
         return <article key={key} className="dashboard-metric" aria-label={info[lang]}>
           <h2 data-metric={key}><info.Icon size={19} aria-hidden="true" />{info[lang]}</h2>
-          <strong title={key === 'turbidity' && estimatedValidity === 'extrapolated' && estimated && value != null ? turbidityValidityLabel(estimatedValidity, tl) : undefined}>{value == null ? '—' : `${key === 'turbidity' && estimated ? '~' : ''}${value.toFixed(info.decimals)}`}{value != null && <small>{info.unit}</small>}</strong>
+          <strong>{value == null ? output : value.toFixed(info.decimals)}{value != null && <small>{info.unit}</small>}</strong>
           {status ? <span className={measurementBadge(status)}>{shortStatusText(status, lang)}</span>
             : provisional ? <span className={measurementBadge(provisional)}>{tl ? 'Paunang' : 'Provisional'}: {turbidityStatusLabel(provisional, tl)}</span>
-              : (key !== 'turbidity' || !estimated || !qualityNote) && <span className="dashboard-metric-neutral">{key === 'turbidity' && turbidityValidity === 'invalid' ? turbidityValidityLabel('invalid', tl)
-                : value == null ? (tl ? 'Walang valid na sukat' : 'No valid reading') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
-          {key === 'turbidity' && qualityNote && <span className="dashboard-metric-neutral">{qualityNote}</span>}
+              : <span className="dashboard-metric-neutral">{value == null && output === '\u2014'
+                ? (tl ? 'Walang valid na sukat' : 'No valid reading') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
+          {key === 'turbidity' && value !== null && <span className="dashboard-metric-neutral">
+            {live ? 'Calibrated' : tl ? 'Calibrated · Lumang sukat' : 'Calibrated · Stale'}
+          </span>}
         </article>;
       })}
     </div>
@@ -1626,8 +1606,8 @@ function PhAssessment({ telemetry, lang }: { telemetry: SensorTelemetry; lang: L
       </p>
       <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">
         {lang === "tl"
-          ? "Paunang gabay lamang ito. Kailangan pa rin ng temperatura, DO, ammonia, at calibrated turbidity para sa buong water-quality decision."
-          : "This is preliminary guidance only. Temperature, DO, ammonia, and calibrated turbidity are still needed for a full water-quality decision."}
+          ? "Paunang gabay lamang ito. Tingnan din ang temperatura, DO, at turbidity."
+          : "This is preliminary guidance. Also check temperature, DO, and turbidity."}
       </p>
     </section>
   );
@@ -1651,7 +1631,7 @@ function PhFishRanking({ ph, fish, lang }: { ph: number; fish: FishSpecies[]; la
           </li>
         ))}
       </ol>
-      <p className="mt-4 text-xs font-semibold leading-5 text-slate-600">{lang === "tl" ? "Ikumpara rin ang temperatura, DO, ammonia, at calibrated turbidity bago pumili ng isda o gumawa ng mahalagang desisyon." : "Also check temperature, DO, ammonia, and calibrated turbidity before choosing fish or making an important decision."}</p>
+      <p className="mt-4 text-xs font-semibold leading-5 text-slate-600">{lang === "tl" ? "Tingnan din ang temperatura, DO, at turbidity bago pumili ng isda." : "Also check temperature, DO, and turbidity before choosing fish."}</p>
     </aside>
   );
 }
@@ -1672,8 +1652,8 @@ function TemperatureAssessment({ telemetry, lang }: { telemetry: SensorTelemetry
       </p>
       <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">
         {lang === "tl"
-          ? 'Hindi kasama sa ranking ang tinatayang turbidity. Kailangan pa rin ng pH, DO, at ammonia para sa buong water-quality decision.'
-          : 'Estimated turbidity is not used in the ranking. pH, DO, and ammonia are still needed for a full water-quality decision.'}
+          ? 'Tingnan din ang pH at DO bago pumili ng isda.'
+          : 'Also check pH and DO before choosing fish.'}
       </p>
     </section>
   );
@@ -1697,27 +1677,26 @@ function TemperatureFishRanking({ temperature, fish, lang }: { temperature: numb
           </li>
         ))}
       </ol>
-      <p className="mt-4 text-xs font-semibold leading-5 text-slate-600">{lang === "tl" ? "Ikumpara rin ang pH, DO, ammonia, at calibrated turbidity bago pumili ng isda o gumawa ng mahalagang desisyon." : "Also check pH, DO, ammonia, and calibrated turbidity before choosing fish or making an important decision."}</p>
+      <p className="mt-4 text-xs font-semibold leading-5 text-slate-600">{lang === "tl" ? "Tingnan din ang pH, DO, at turbidity bago pumili ng isda." : "Also check pH, DO, and turbidity before choosing fish."}</p>
     </aside>
   );
 }
 
 function TurbidityAssessment({ telemetry, fish, lang }: { telemetry: SensorTelemetry; fish: FishSpecies[]; lang: Lang }) {
   const value = sensorTurbidityValue(telemetry);
-  const estimated = telemetry.turbidityNtu === null;
   if (value === null) return null;
   const level = statusFor("turbidity", value);
-  const closest = estimated ? null : turbidityMatches(value, fish)[0];
+  const closest = turbidityMatches(value, fish)[0];
   return (
-    <section className={`card border p-5 ${estimated || !level ? "border-slate-200" : level === "critical" ? "border-red-200" : level === "warning" ? "border-amber-200" : "border-emerald-200"}`} aria-live="polite">
+    <section className={`card border p-5 ${!level ? "border-slate-200" : level === "critical" ? "border-red-200" : level === "warning" ? "border-amber-200" : "border-emerald-200"}`} aria-live="polite">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-black text-slate-950">{lang === "tl" ? "Awtomatikong pagsusuri ng labo ng tubig" : "Automatic turbidity assessment"}</h2>
-        <span className={`rounded-full px-3 py-1 text-xs font-black ${badgeClasses(level ?? 'partial')}`}>{turbidityStatusLabel(estimated ? null : level, lang === 'tl')}</span>
+        <span className={`rounded-full px-3 py-1 text-xs font-black ${badgeClasses(level ?? 'partial')}`}>{turbidityStatusLabel(level, lang === 'tl')}</span>
       </div>
-      <p className="mt-3 text-2xl font-black text-teal-800">{estimated ? "~" : ""}{value} NTU {estimated && <span className="text-sm text-amber-800">(estimate)</span>}</p>
+      <p className="mt-3 text-2xl font-black text-teal-800">{value} NTU</p>
       <p className="mt-2 text-sm text-slate-700">{lang === "tl" ? "Awtomatikong nagbabago sa bawat bagong ESP32 reading; hindi kailangan pindutin ang Analyze." : "Updates automatically with each ESP32 reading; no Analyze click is needed."}</p>
       {closest && <p className="mt-3 text-sm font-bold text-slate-800">{lang === "tl" ? "Pinakamalapit na tugma batay sa labo lamang" : "Closest match by turbidity only"}: {closest.fish.name}</p>}
-      <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">{lang === "tl" ? "Paunang resulta lamang. Hindi sapat ang isang sensor para matiyak ang kaligtasan ng tubig o ang pinakamainam na isda. Tinatayang NTU ito hangga't hindi na-calibrate; may signal din ang probe kahit nasa hangin." : "Preliminary result only. One sensor cannot confirm overall water safety or the best fish. This is an estimated NTU until calibrated; the probe also produces a signal in air."}</p>
+      <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs font-semibold leading-5 text-amber-900">{lang === "tl" ? "Paunang resulta lamang. Hindi sapat ang isang sensor para matiyak ang kaligtasan ng tubig o ang pinakamainam na isda." : "Preliminary result only. One sensor cannot confirm overall water safety or the best fish."}</p>
     </section>
   );
 }
@@ -1743,9 +1722,6 @@ function TurbidityFishRanking({ value, fish, lang }: { value: number; fish: Fish
 }
 
 function SensorAnalysisNotice({ analysis, lang }: { analysis: SensorAnalysisState; lang: Lang }) {
-  const measuredLabel = analysis.isEstimated
-    ? (lang === "tl" ? "tinatayang turbidity" : "estimated turbidity")
-    : (lang === "tl" ? "na-calibrate na turbidity" : "calibrated turbidity");
 
   return (
     <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950 shadow-sm">
@@ -1754,9 +1730,7 @@ function SensorAnalysisNotice({ analysis, lang }: { analysis: SensorAnalysisStat
         <div>
           <p className="font-black">{lang === "tl" ? "Live turbidity analysis" : "Live turbidity analysis"}</p>
           <p className="mt-1 text-sm font-semibold leading-5 text-amber-900">
-            {analysis.turbidity === null ? (lang === "tl" ? "Walang wastong turbidity estimate." : "No valid turbidity estimate.") : lang === "tl"
-              ? `Gamit ang ${measuredLabel} na ${analysis.turbidity} NTU. Patuloy itong nagre-refresh kapag may bagong sensor reading. Ang pH, temperatura, DO, at ammonia ay current dashboard values pa rin.`
-              : `Using ${measuredLabel} of ${analysis.turbidity} NTU. This refreshes when a new sensor reading arrives. pH, temperature, DO, and ammonia still use the current dashboard values.`}
+            {analysis.turbidity === null ? (lang === "tl" ? "Walang wastong sukat." : "No valid reading.") : `${analysis.turbidity} NTU`}
           </p>
         </div>
       </div>
@@ -2170,13 +2144,13 @@ function FishRankingPanel({
               </div>
               <p className="mt-3 text-xs font-semibold leading-5 text-slate-600">{strongestFishReason(score, lang)}</p>
               <div className="mt-3 grid grid-cols-5 gap-1">
-                {parameterBadges.filter(({ meta }) => meta.key !== "ammonia").map(({ meta, matchLevel, value }) => (
+                {parameterBadges.map(({ meta, matchLevel, value }) => (
                   <span
                     key={meta.key}
                     className={`rounded-lg px-1.5 py-1 text-center text-[10px] font-black ring-1 ${badgeClasses(matchLevel)}`}
                     title={`${meta.label[lang]} ${value}%`}
                   >
-                    {meta.key === "dissolvedOxygen" ? "DO" : meta.key === "temperature" ? "Temp" : meta.key === "ammonia" ? "NH3" : meta.key === "turbidity" ? "Turb" : "pH"}
+                    {meta.key === "dissolvedOxygen" ? "DO" : meta.key === "temperature" ? "Temp" : meta.key === "turbidity" ? "Turb" : "pH"}
                   </span>
                 ))}
               </div>
@@ -2261,33 +2235,21 @@ function DashboardTrends({
           </article>
         ))}
       </div>
-      <p className="mt-3 text-xs text-slate-600">Only finite, in-range recorded values are plotted; missing, invalid, and estimated values leave gaps. Older saved readings may be stale and are not live. Dashed lines are environmental guidelines, not fish suitability or operational Critical thresholds. <a className="underline" href={classCUrl} target="_blank" rel="noreferrer">{classCSource}</a>. DO guideline applies to official daytime sampling (9 AM–4 PM).</p>
+      <p className="mt-3 text-xs text-slate-600">Only valid, recorded measurements are plotted. Older saved readings are not live. Dashed lines are environmental guidelines, not fish suitability or operational Critical thresholds. <a className="underline" href={classCUrl} target="_blank" rel="noreferrer">{classCSource}</a>. DO guideline applies to official daytime sampling (9 AM–4 PM).</p>
     </section>
   );
 }
 
-function historyTurbidityQuality(row: SessionRecord, lang: Lang) {
-  const tl = lang === 'tl';
-  const value = chartValue('turbidity', row.turbidity);
-  if (value === null) return row.inputMode === 'sensor' ? (tl ? 'Walang calibrated na NTU' : 'No calibrated NTU') : '';
-  if (row.turbidityEstimated) return tl ? 'Tantya' : 'Estimated';
-  if (row.inputMode === 'sensor' && row.id.startsWith('sensor-')) return 'Calibrated';
-  return '';
+function historyTurbidityText(row: SessionRecord) {
+  return turbidityOutput(row.turbidity, row.turbidityVoltage, row.turbidityRaw, row.turbidityEstimated);
 }
 
-function historyTurbidityText(row: SessionRecord, lang: Lang) {
-  const value = chartValue('turbidity', row.turbidity);
-  const quality = historyTurbidityQuality(row, lang);
-  return value === null ? quality || '--' : `${row.turbidityEstimated ? '~' : ''}${value} NTU${quality ? ` · ${quality}` : ''}`;
-}
-
-function historyMeasurements(row: SessionRecord, lang: Lang): [string, string | number | null][] {
+function historyMeasurements(row: SessionRecord): [string, string | number | null][] {
   return [
     ["pH", row.ph],
     ["Temperature", row.temperature == null ? "--" : `${row.temperature} °C`],
     ["DO", row.dissolvedOxygen == null ? "--" : `${row.dissolvedOxygen} mg/L`],
-    ["Turbidity", historyTurbidityText(row, lang)],
-    ["Ammonia", row.ammonia == null ? "--" : `${row.ammonia} mg/L`]
+    ["Turbidity", historyTurbidityText(row)]
   ];
 }
 
@@ -2408,10 +2370,9 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
           {filteredSessions.map(row => <article key={row.id} className="card p-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">{row.timestamp}</h3><span className={measurementBadge(historyStatus(row))}>{recordStatus(historyStatus(row))}</span></div>
             <div className="mt-1">{sourceBadge(row)}</div>
-            {row.turbidityEstimated && row.turbidity !== null && <p className="text-sm text-amber-800">{lang === 'tl' ? 'Tantya lamang ang turbidity; hindi kasama sa status.' : 'Turbidity is an estimate; excluded from status.'}</p>}
             {isPartialSession(row) && <p className="mt-1 text-sm text-slate-600">{partialLabel}</p>}
             <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
-              {historyMeasurements(row, lang).map(([label, value]) => <div key={label}><dt className="text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}
+              {historyMeasurements(row).map(([label, value]) => <div key={label}><dt className="text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}
             </dl><p className="mt-3 border-t border-slate-100 pt-3 font-semibold">{historyFishDisplay(row, fishDb, lang).fish} · {historyFishDisplay(row, fishDb, lang).score}</p>
             {historyFishDisplay(row, fishDb, lang).note && <p className="mt-1 text-xs text-amber-800">{historyFishDisplay(row, fishDb, lang).note}</p>}
             <button className="soft-button mt-3" onClick={() => setRecord(row)}><Eye size={17} />{detailLabel}</button>
@@ -2425,7 +2386,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
                 <th className="px-4 py-3">pH</th>
                 <th className="px-4 py-3">Temp (°C)</th>
                 <th className="px-4 py-3">DO (mg/L)</th>
-                <th className="px-4 py-3">Turbidity (NTU)</th>
+                <th className="px-4 py-3">Turbidity</th>
                 <th className="px-4 py-3">Best Fish</th>
                 <th className="px-4 py-3">Score</th>
                 <th className="px-4 py-3">{text.status}</th>
@@ -2442,7 +2403,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
                     <td className="px-4 py-3">{row.ph ?? '--'}</td>
                     <td className="px-4 py-3">{row.temperature ?? '--'}</td>
                     <td className="px-4 py-3">{row.dissolvedOxygen ?? '--'}</td>
-                    <td className="px-4 py-3">{historyTurbidityText(row, lang)}</td>
+                    <td className="px-4 py-3">{historyTurbidityText(row)}</td>
                     <td className="px-4 py-3 font-bold">{fishDisplay.fish}{fishDisplay.note && <span className="mt-1 block text-xs font-normal text-amber-800">{fishDisplay.note}</span>}</td>
                     <td className="px-4 py-3 font-black text-teal-700">{fishDisplay.score}</td>
                     <td className="px-4 py-3">
@@ -2461,7 +2422,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
       {filteredSessions.length > 0 && <details className="farmer-history-trends"><summary>{tl ? 'Mga trend sa kalidad ng tubig' : 'Historical water quality charts'}</summary><DashboardTrends sessions={filteredSessions} text={text} lang={lang} /></details>}
       <dialog className="farmer-record-dialog" ref={detailDialog} onClose={() => setRecord(null)} aria-labelledby="water-record-title">
         {record && <><div className="flex items-start justify-between gap-3"><div><h2 id="water-record-title" className="text-xl font-bold">{lang === 'tl' ? 'Tala ng Pagsukat' : 'Measurement Record'}</h2><p>{record.timestamp}</p></div><form method="dialog"><button title={lang === 'tl' ? 'Isara' : 'Close'} aria-label={lang === 'tl' ? 'Isara' : 'Close'} className="farmer-icon-button" autoFocus><X size={20} /></button></form></div>
-          <dl className="my-4 grid grid-cols-2 gap-3">{historyMeasurements(record, lang).map(([label, value]) => <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}</dl>
+          <dl className="my-4 grid grid-cols-2 gap-3">{historyMeasurements(record).map(([label, value]) => <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}</dl>
           <div className="flex flex-wrap items-center gap-2">{sourceBadge(record)}<span className={measurementBadge(historyStatus(record))}>{statusText(historyStatus(record), lang)}</span></div>
           {isPartialSession(record) && <p className="mt-2 text-sm text-slate-600">{partialLabel}</p>}
           <p className="mt-3 font-semibold">{historyFishDisplay(record, fishDb, lang).fish} · {historyFishDisplay(record, fishDb, lang).score}</p><p className="text-sm text-slate-600">{historyFishDisplay(record, fishDb, lang).note}</p></>}

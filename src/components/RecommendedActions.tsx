@@ -2,13 +2,17 @@ import { useEffect, useState } from 'react';
 import { Check, History } from 'lucide-react';
 import { apiJson } from '../lib/api';
 import { monitoringAssessment, partitionMonitoringRecommendations, type MonitoringSnapshot } from '../lib/monitoringRecommendations';
-import { parameters, parameterLabels, units, recommendationCopy, lowOxygenGuidance, lldaAdvisoryUrl, type Recommendation } from '../lib/recommendations';
+import { isWaterParameter, parameters, parameterLabels, units, recommendationCopy, lowOxygenGuidance, lldaAdvisoryUrl, type Recommendation } from '../lib/recommendations';
+import { turbidityOutput } from '../lib/turbidityOutput';
 import { SensorActionCard, sensorActionName } from './SensorActionCard';
 
 export type WaterContext = { recommendations: Recommendation[]; status: string; reference: string; fishpenName: string | null; deviceAssigned: boolean };
 type HistoryRow = { id: number; fishpenName: string | null; deviceId: number | null; recordedAt: string; acknowledgedAt: string | null; payload: Recommendation & { reference: string } };
 const colors = { critical: 'border-red-200 bg-red-50 text-red-900', warning: 'border-amber-200 bg-amber-50 text-amber-950', safe: 'border-emerald-200 bg-emerald-50 text-emerald-950', missing: 'border-slate-200 bg-slate-50 text-slate-700', stale: 'border-slate-200 bg-slate-50 text-slate-700', unavailable: 'border-slate-200 bg-slate-50 text-slate-700', unverified: 'border-slate-200 bg-slate-50 text-slate-700', 'not-assessed': 'border-slate-200 bg-slate-50 text-slate-700' };
 export function RecommendationDetails({ item, reference, lang }: { item: Recommendation; reference: string; lang: 'en' | 'tl' }) {
+  if (item.parameter === 'turbidity' && item.rule === 'calibration-required-v1') {
+    return <p className="text-sm text-slate-600">{lang === 'tl' ? 'Labo ng tubig: Hindi tinatasa' : 'Turbidity: Not assessed'}</p>;
+  }
   const copy = recommendationCopy(item, lang === 'tl');
   const oxygen = lowOxygenGuidance(item, lang === 'tl');
   const priority = lang === 'tl' ? ({ NORMAL: 'NORMAL', WATCH: 'BANTAYAN', 'ACTION NEEDED': 'KAILANGANG KUMILOS', URGENT: 'AGARAN' })[item.priority] : item.priority;
@@ -54,7 +58,7 @@ export function RecommendedActions({ lang, refreshKey, snapshot, now }: { lang: 
     if (!open) return;
     let cancelled = false;
     void apiJson<{ history: HistoryRow[] }>(`/api/recommendations/history?${new URLSearchParams(filters)}`).then(r => {
-      if (!cancelled) { setHistory(r.data?.history || []); setHistoryError(r.error || ''); }
+      if (!cancelled) { setHistory((r.data?.history ?? []).filter(row => isWaterParameter(row.payload.parameter) && row.payload.rule !== 'combined-low-do-high-ammonia-v1')); setHistoryError(r.error || ''); }
     });
     return () => { cancelled = true; };
   }, [open, filters]);
@@ -76,8 +80,8 @@ export function RecommendedActions({ lang, refreshKey, snapshot, now }: { lang: 
         <p>{normal.map(item => sensorActionName(item.parameter, lang)).join(', ')}. {tl ? 'Ipagpatuloy ang regular na pagmamasid at pagsusukat. Hindi nito kinukumpirma ang kabuuang kaligtasan ng tubig.' : 'Continue routine checks. This does not confirm overall water safety.'}</p>
       </div>}
       {unavailable.length > 0 && <ul className="text-sm text-slate-600">
-        {unavailable.map(item => <li key={item.parameter}>{sensorActionName(item.parameter, lang)}: {item.parameter === 'turbidity' && item.value === null
-          ? (tl ? 'Walang calibrated na sukat' : 'No calibrated reading')
+        {unavailable.map(item => <li key={item.parameter}>{sensorActionName(item.parameter, lang)}: {item.parameter === 'turbidity' && (item.value === null || snapshot?.turbidityEstimated)
+          ? turbidityOutput(snapshot?.turbidityNtu, snapshot?.voltage, snapshot?.rawValue, snapshot?.turbidityEstimated)
           : item.rule === 'invalid-physical-value-v1' ? (tl ? 'Hindi wastong sukat' : 'Invalid reading') : recommendationCopy(item, tl).label}</li>)}
       </ul>}
       {other.length > 0 && <details className="refine-disclosure"><summary>{tl ? 'Ibang kalagayan ng sensor (hindi live)' : 'Other sensor conditions (not live)'}</summary>{list(other)}</details>}

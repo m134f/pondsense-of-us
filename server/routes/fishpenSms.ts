@@ -109,13 +109,14 @@ export function fishpenSmsRouter(db: Pool | null) {
         reading_value, DATE_FORMAT(measured_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS measured_at, status,
         DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at,
         DATE_FORMAT(attempted_at, '%Y-%m-%dT%H:%i:%sZ') AS attempted_at, provider_response, provider_message_id, provider
-        FROM sms_water_attempts ORDER BY id DESC LIMIT 200`);
+        FROM sms_water_attempts WHERE parameter_name <> 'ammonia' ORDER BY id DESC LIMIT 200`);
       const [incidentLogs] = await db!.query<RowDataPacket[]>(`SELECT id, owner_user_id, fishpen_name, recipient_type, recipient_phone,
         critical_keys AS parameter_name, kind, status, message,
         DATE_FORMAT(measured_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS measured_at,
         DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS created_at,
         DATE_FORMAT(attempted_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS attempted_at,
-        provider_response, provider_message_id, provider FROM sms_critical_notifications ORDER BY id DESC LIMIT 200`);
+        provider_response, provider_message_id, provider FROM sms_critical_notifications
+        WHERE FIND_IN_SET('ammonia', critical_keys) = 0 ORDER BY id DESC LIMIT 200`);
       const combined: Array<Record<string, unknown>> = [...logs.map(row => ({ ...row, log_type: 'legacy' })),
         ...incidentLogs.map(row => ({ ...row, log_type: 'incident' }))];
       res.json({ logs: combined.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 200) });

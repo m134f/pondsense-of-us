@@ -65,7 +65,6 @@ type FishThresholdUpdate = {
   optimal_do_max?: number;
   optimal_turb_min?: number;
   optimal_turb_max?: number;
-  max_ammonia?: number;
 };
 
 const allowedOrigins = trustedOrigins();
@@ -198,18 +197,16 @@ function validateReadingPayload(reading: Record<string, unknown>) {
   const ph = numberFromBody(reading.ph);
   const temperature = numberFromBody(reading.temperature);
   const turbidity = numberFromBody(reading.turbidity);
-  const ammonia = numberFromBody(reading.ammonia);
   const dissolvedOxygen = numberFromBody(reading.dissolvedOxygen ?? reading.dissolved_oxygen);
 
   if (ph === null || ph < 0 || ph > 14) return { error: "Invalid pH value.", values: null };
   if (temperature === null || temperature < 0 || temperature > 60) return { error: "Invalid temperature value.", values: null };
   if (turbidity === null || turbidity < 0 || turbidity > 1000) return { error: "Invalid turbidity value.", values: null };
-  if (ammonia === null || ammonia < 0 || ammonia > 10) return { error: "Invalid ammonia value.", values: null };
   if (dissolvedOxygen === null || dissolvedOxygen < 0 || dissolvedOxygen > 30) {
     return { error: "Invalid dissolved oxygen value.", values: null };
   }
 
-  return { values: { ph, temperature, turbidity, ammonia, dissolvedOxygen }, error: null };
+  return { values: { ph, temperature, turbidity, dissolvedOxygen }, error: null };
 }
 
 function validateTurbidityTelemetry(payload: Record<string, unknown>) {
@@ -269,7 +266,7 @@ function formatAlertSms(reading: Record<string, unknown>, alerts: AlertPayload[]
   return [
     `PondSense ALERT: ${title}`,
     `Status: ${normalizeStatus(reading.status)}`,
-    `pH ${reading.ph}, Temp ${reading.temperature}C, Turb ${reading.turbidity} NTU, NH3 ${reading.ammonia}, DO ${reading.dissolvedOxygen}`,
+    `pH ${reading.ph}, Temp ${reading.temperature}C, Turb ${reading.turbidity} NTU, DO ${reading.dissolvedOxygen}`,
     critical?.message || "Please check the pond immediately."
   ].join("\n");
 }
@@ -406,7 +403,7 @@ app.post("/api/readings", async (req, res) => {
   const reading = req.body ?? {};
   if (reading.partialManual === true) {
     const checked = validateManual(reading);
-    if (checked.empty || Object.keys(checked.errors).length || checked.values.ammonia !== undefined) {
+    if (checked.empty || Object.keys(checked.errors).length) {
       return res.status(400).json({ message: 'Enter valid pH, temperature, dissolved oxygen, and/or calibrated turbidity measurements.', errors: checked.errors });
     }
     const saveTime = reading.manualSaveTime === undefined ? undefined : parseManualSaveTime(reading.manualSaveTime);
@@ -437,16 +434,15 @@ app.post("/api/readings", async (req, res) => {
     const status = analysis.status;
     const [result] = await pool.execute<ResultSetHeader>(
       `INSERT INTO water_readings
-        (user_id, input_mode, ph, temperature, turbidity, ammonia, dissolved_oxygen,
+        (user_id, input_mode, ph, temperature, turbidity, dissolved_oxygen,
          best_fish, best_score, confidence, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         userId,
         "manual",
         validation.values.ph,
         validation.values.temperature,
         validation.values.turbidity,
-        validation.values.ammonia,
         validation.values.dissolvedOxygen,
         analysis.bestFish,
         analysis.bestScore,
@@ -636,10 +632,12 @@ app.post(["/api/v1/sensors/turbidity", "/api/v1/sensors/measurements"], async (r
     try {
       const [result] = await pool.execute<ResultSetHeader>(
         `INSERT INTO sensor_telemetry (device_id, owner_user_id, turbidity_raw, turbidity_voltage, turbidity_ntu, temperature_c, ph, client_reading_id, sampled_at, water_contact_confirmed)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
-        [device.id, device.ownerUserId, telemetry.values.rawValue, telemetry.values.voltage, telemetry.values.ntu, telemetry.values.temperatureC, telemetry.values.ph,
-          clientReadingId ?? null, Number.isFinite(sampledAtMs) ? new Date(sampledAtMs) : null]
+         SELECT ?, u.id, ?, ?, ?, ?, ?, ?, ?, TRUE
+         FROM users u WHERE u.id = ? AND u.role = 'farmer' AND u.account_status = 'ACTIVE' FOR SHARE`,
+        [device.id, telemetry.values.rawValue, telemetry.values.voltage, telemetry.values.ntu, telemetry.values.temperatureC, telemetry.values.ph,
+          clientReadingId ?? null, Number.isFinite(sampledAtMs) ? new Date(sampledAtMs) : null, device.ownerUserId]
       );
+      if (!result.affectedRows) return res.status(409).json({ message: 'Device has no active farmer. Contact the administrator.' });
       telemetryId = result.insertId;
     } catch (error) {
       if ((error as { code?: string }).code !== 'ER_DUP_ENTRY' || !clientReadingId) throw error;
@@ -999,15 +997,14 @@ app.post(["/api/sensor/readings", "/api/v1/sensors/data"], async (req, res) => {
 
     const [result] = await pool.execute<ResultSetHeader>(
       `INSERT INTO water_readings
-        (user_id, input_mode, ph, temperature, turbidity, ammonia, dissolved_oxygen,
+        (user_id, input_mode, ph, temperature, turbidity, dissolved_oxygen,
          best_fish, best_score, confidence, status)
-       VALUES (?, 'sensor', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, 'sensor', ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         userId,
         validation.values.ph,
         validation.values.temperature,
         validation.values.turbidity,
-        validation.values.ammonia,
         validation.values.dissolvedOxygen,
         analysis.bestFish,
         analysis.bestScore,
@@ -1164,7 +1161,8 @@ app.get("/api/admin/logs", requireAdmin, async (req, res) => {
   if (!pool) return res.status(503).json({ message: "Database is required." });
   const mode = req.query.mode === 'manual' || req.query.mode === 'sensor' ? req.query.mode : null;
   const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT wr.*, u.full_name, u.phone
+    `SELECT wr.id, wr.user_id, wr.input_mode, wr.recorded_at, wr.ph, wr.temperature, wr.turbidity,
+       wr.dissolved_oxygen, wr.best_fish, wr.best_score, wr.confidence, wr.status, u.full_name, u.phone
      FROM water_readings wr
      LEFT JOIN users u ON u.id = wr.user_id
      ${mode ? 'WHERE wr.input_mode = ?' : ''}
@@ -1180,6 +1178,7 @@ app.get("/api/admin/alerts", requireAdmin, async (_req, res) => {
     `SELECT a.*, u.full_name, u.phone
      FROM alerts a
      LEFT JOIN users u ON u.id = a.user_id
+     WHERE NOT (LOWER(a.alert_type) LIKE '%ammonia%' OR LOWER(a.message) REGEXP 'ammonia|nh3')
      ORDER BY a.sent_at DESC
      LIMIT 250`
   );
@@ -1243,8 +1242,7 @@ app.patch("/api/admin/thresholds/:id", requireAdmin, async (req: AuthRequest, re
     "optimal_do_min",
     "optimal_do_max",
     "optimal_turb_min",
-    "optimal_turb_max",
-    "max_ammonia"
+    "optimal_turb_max"
   ] as const;
   const fields = allowed.filter((key) => update[key] !== undefined);
   if (!fields.length) return res.status(400).json({ message: "No threshold values provided." });

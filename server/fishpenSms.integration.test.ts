@@ -159,19 +159,33 @@ test('fishpen SMS database and HTTP integration', { skip: process.env.RUN_SMS_DB
       assert.ok(waterHistory.data.logs.length > 0);
       assert.ok(waterHistory.data.logs.every((row: { owner_user_id: number }) => row.owner_user_id === 1));
     });
-    await t.test('active legacy-device critical alerts honor the SMS override without changing login or device ownership', async () => {
+    await t.test('critical alerts honor the SMS override and the rolling limit for each recipient', async () => {
       const path = '/admin/owners/1/sms-recipients';
       const { fishpen } = (await request(path, 3, 'GET', undefined, 7)).data;
       assert.equal((await request(path, 3, 'PUT', { fishpenId: fishpen.id, ownerAlertPhone: '0914 444 4444',
         caretakerPhone: '09987654321', caretakerEnabled: true, consentConfirmed: true }, 7)).status, 200);
       const start = calls.length;
       const now = Date.now();
+      const ownerPhone = '+639144444444', caretakerPhone = '+639987654321';
+      for (const [phone, hoursAgo] of [[ownerPhone, 25], [caretakerPhone, 1]] as const) {
+        const timestamp = new Date(now - hoursAgo * 3_600_000).toISOString().slice(0, 23).replace('T', ' ');
+        await db.query(`INSERT INTO sms_critical_notifications
+          (incident_id, fishpen_id, owner_user_id, device_id, fishpen_name, recipient_type, recipient_phone,
+           kind, critical_keys, source_kind, source_id, measured_at, message, status, created_at) VALUES ?`,
+          [[201, 202, 203].map(id => [id, fishpen.id, 1, 1, fishpen.name, 'owner', phone,
+            'initial', 'ph', 'telemetry', id, timestamp, 'Fixture only', 'accepted', timestamp])]);
+      }
       for (const [sourceId, offset] of [[101, 2000], [102, 1000]]) {
         await queueIncidentSms(db, { owner: 1, deviceId: 1, sourceId, sourceKind: 'telemetry',
           measurements: sensorSmsMeasurements({ ph: 5 }, { sampledAt: new Date(now - offset).toISOString(), verifiedParameters: ['ph'] }) });
       }
       await drainIncidentSms(db, sender, true);
-      assert.deepEqual(calls.slice(start).map(call => call.phone).sort(), ['+639144444444', '+639987654321']);
+      assert.deepEqual(calls.slice(start).map(call => call.phone), [ownerPhone]);
+      await db.execute('UPDATE sms_critical_notifications SET created_at = DATE_SUB(created_at, INTERVAL 24 HOUR) WHERE recipient_phone = ? AND source_id IN (201, 202, 203)', [caretakerPhone]);
+      await queueIncidentSms(db, { owner: 1, deviceId: 1, sourceId: 103, sourceKind: 'telemetry',
+        measurements: sensorSmsMeasurements({ ph: 5 }, { sampledAt: new Date(now).toISOString(), verifiedParameters: ['ph'] }) });
+      await drainIncidentSms(db, sender, true);
+      assert.deepEqual(calls.slice(start).map(call => call.phone), [ownerPhone, caretakerPhone]);
       assert.equal((await rows('SELECT phone FROM users WHERE id=1'))[0].phone, '+639111111111');
       assert.equal((await rows('SELECT owner_user_id FROM sensor_devices WHERE id=1'))[0].owner_user_id, 1);
     });

@@ -6,7 +6,7 @@ type PartialKey = keyof PartialReading;
 export type PartialCheck = { key: PartialKey; value: number; min: number; max: number; result: 'within' | 'below' | 'above' | 'unknown' };
 
 export function rankPartialFish(profiles: FishSpecies[], readings: PartialReading) {
-  const keys = (["ph", "temperature", "dissolvedOxygen", "turbidity", "ammonia"] as const).filter(key =>
+  const keys = (["ph", "temperature", "dissolvedOxygen", "turbidity"] as const).filter(key =>
     readings[key] !== null && Number.isFinite(readings[key])
   );
   return profiles.map(fish => {

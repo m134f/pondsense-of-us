@@ -6,7 +6,7 @@ import { historyFishFit } from './historyFishFit';
 
 const row = (values: Partial<SessionRecord>): SessionRecord => ({
   id: '1', timestamp: '', bestFish: '', score: null, ph: null, temperature: null,
-  dissolvedOxygen: null, turbidity: null, ammonia: null, ...values
+  dissolvedOxygen: null, turbidity: null, ...values
 });
 
 test('partial history displays measured fit, not a fabricated percentage', () => {

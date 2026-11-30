@@ -104,7 +104,7 @@ test('planning HTTP, database isolation, history, stock locks and SMS deduplicat
       const session = first.data.session;
       assert.equal(session.dissolvedOxygen, 0);
       assert.equal(session.turbidity, 210.01);
-      assert.equal(session.ammonia, null);
+      assert.ok(!Object.hasOwn(session, 'ammonia'));
       const history = await request('/readings', a);
       assert.deepEqual(history.data.sessions, [session]);
       const intentionalRepeat = await request('/readings', a, 'POST', { ...payload, manualSaveTime: time(-2000) });
@@ -175,7 +175,7 @@ test('planning HTTP, database isolation, history, stock locks and SMS deduplicat
       const context = await planningContext(scoped, a, id);
       assert.equal(context?.recommendations.find(r => r.parameter === 'temperature')?.value, 28.5);
       assert.equal(context?.recommendations.find(r => r.parameter === 'turbidity')?.value, 22.5);
-      assert.equal(context?.recommendations.find(r => r.parameter === 'ammonia')?.state, 'missing');
+      assert.equal(context?.recommendations.length, 4);
       assert.notEqual(context?.status, 'safe');
       assert.equal((await planningContext(scoped, a, second.data.id))?.recommendations.find(r => r.parameter === 'temperature')?.value, 28.5);
       const latest = (await request('/sensors/latest', a)).data.telemetry;
@@ -186,7 +186,11 @@ test('planning HTTP, database isolation, history, stock locks and SMS deduplicat
       const [before] = await scoped.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM recommendation_history WHERE source_kind='sensor' AND source_id=?", [result.data.telemetryId]);
       await request('/recommendations', a); await request('/recommendations', a); await request(`/harvests/${id}/review`, a);
       const [after] = await scoped.query<RowDataPacket[]>("SELECT COUNT(*) AS n FROM recommendation_history WHERE source_kind='sensor' AND source_id=?", [result.data.telemetryId]);
-      assert.equal(before[0].n, after[0].n); assert.equal(after[0].n, 15);
+      assert.equal(before[0].n, after[0].n); assert.equal(after[0].n, 12);
+      const [legacy] = await scoped.execute<ResultSetHeader>(`INSERT INTO recommendation_history
+        (owner_user_id, source_kind, source_id, parameter_name, severity, payload)
+        VALUES (?, 'manual', 99999, 'ammonia', 'critical', '{"parameter":"ammonia"}')`, [a]);
+      assert.ok(!(await request('/recommendations/history', a)).data.history.some((entry: { id: number }) => entry.id === legacy.insertId));
       const history = await request('/recommendations/history?parameter=temperature&fishpen=Test+Pen+A', a);
       assert.equal(history.data.history.length, 2);
       const recId = history.data.history[0].id;

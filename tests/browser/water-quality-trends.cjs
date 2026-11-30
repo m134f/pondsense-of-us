@@ -1,11 +1,13 @@
-// Local-only fixture browser check. No synthetic readings are used in screenshots.
+// Local-only fixture browser check.
 const { chromium } = require(process.env.PONDSENSE_PLAYWRIGHT || 'playwright');
 const assert = require('node:assert/strict');
+const { join } = require('node:path');
 const base = new URL(process.env.PONDSENSE_BROWSER_URL || 'http://127.0.0.1:5181');
+const screenshots = process.env.PONDSENSE_TREND_FIXTURE_SCREENSHOTS;
 assert.ok(['127.0.0.1', 'localhost'].includes(base.hostname));
 
 async function main() {
-  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const browser = await chromium.launch({ channel: process.env.PONDSENSE_BROWSER_CHANNEL || 'msedge', headless: true });
   try {
     const page = await browser.newPage({ serviceWorkers: 'block', hasTouch: true });
     page.setDefaultTimeout(10000);
@@ -22,27 +24,30 @@ async function main() {
     const records = [
       sample(1, 12 * day), sample(2, 3 * day),
       sample(3, 245000), sample(4, 235000, { ph: 7.4, temperatureC: 27.6, turbidityNtu: 36 }),
-      sample(5, 225000, { ph: null, dissolvedOxygen: null, turbidityNtu: null }),
+      sample(5, 225000, { ph: null, dissolvedOxygen: null, turbidityNtu: null, voltage: 1.628 }),
       sample(6, 215000), sample(7, 205000, { ph: 7.6 }),
       sample(8, 1100, { sampledAt: null, ph: 13 })
     ];
     let fixture = 'empty';
-    await page.route('**/api/**', route => {
+    const routeApi = route => {
       const request = route.request(), path = new URL(request.url()).pathname;
       assert.equal(request.method(), 'GET');
       if (path === '/api/sensors/trend' && fixture === 'error') return route.fulfill({ status: 503, json: {} });
-      const latest = fixture === 'partial' ? sample(9, 1000, { dissolvedOxygen: null, turbidityNtu: null, voltage: 0.5 })
+      const latest = fixture === 'out-of-range' ? sample(12, 1000, { turbidityNtu: null, voltage: 1.628 })
+        : fixture === 'partial' ? sample(9, 1000, { dissolvedOxygen: null, turbidityNtu: null, voltage: 0.5 })
         : fixture === 'critical' ? sample(10, 1000, { dissolvedOxygen: 2 })
           : fixture === 'full' ? sample(11, 1000) : fixture === 'records' ? records[6] : null;
       const responses = {
         '/api/session': { user: { id: 499, fullName: 'Test Owner', role: 'farmer', mustChangePassword: false }, fishpenAssignment: { id: 42, name: 'Test Fishpen', deviceId: 14 } },
         '/api/sensors/latest': { telemetry: latest },
-        '/api/sensors/trend': { readings: fixture === 'records' ? records : [] },
+        '/api/sensors/trend': { readings: fixture === 'records' ? records : fixture === 'out-of-range'
+          ? records.map(row => ({ ...row, turbidityNtu: null, voltage: 1.628 })) : [] },
         '/api/turbidity-alert-rule': { rule: { warningFrom: 25, criticalAbove: 100, approval: 'pending' } },
         '/api/readings': { sessions: [] }
       };
       return route.fulfill({ json: responses[path] ?? {} });
-    });
+    };
+    await page.route('**/api/**', routeApi);
     const go = () => page.goto(new URL('/dashboard', base).href);
     const trend = page.getByRole('region', { name: 'Water Quality Trends' });
     const fish = page.getByRole('region', { name: 'Analyze Fish Suitability' });
@@ -64,10 +69,14 @@ async function main() {
     await trend.getByRole('button', { name: 'Try again' }).click();
     await text(trend, '5 samples · PHT · Independent scales');
     await trend.getByText('1 untimed samples omitted').waitFor();
+    const coverage = trend.getByText(/^Sample timestamps:/);
+    const dailyCoverage = await coverage.textContent();
+    assert.match(dailyCoverage, /\(PHT\)$/);
     const chart = trend.locator('svg.recharts-surface[tabindex="0"]');
     await chart.waitFor();
     assert.equal(await chart.count(), 1);
     assert.ok(await chart.locator('.recharts-line-curve').count() >= 4);
+    if (screenshots) await trend.screenshot({ path: join(screenshots, 'trends-desktop-fixture.png') });
     await chart.focus();
     await page.keyboard.press('ArrowRight');
     await trend.locator('.dashboard-trend-tooltip').getByText(/27\.[46] °C/).waitFor();
@@ -75,7 +84,7 @@ async function main() {
     await page.touchscreen.tap(plot.x + plot.width / 2, plot.y + plot.height / 2);
     await trend.locator('.dashboard-trend-picked').getByText(/°C/).waitFor();
     await trend.getByText('View readings', { exact: true }).click();
-    await trend.getByText('Uncalibrated', { exact: true }).first().waitFor();
+    await trend.getByText('1.628 V', { exact: true }).first().waitFor();
     const ph = trend.getByRole('button', { name: 'pH', exact: true });
     await ph.click();
     assert.equal(await ph.getAttribute('aria-pressed'), 'false');
@@ -83,13 +92,16 @@ async function main() {
     assert.equal(await ph.getAttribute('aria-pressed'), 'true');
     await trend.getByRole('button', { name: '7 Days' }).click();
     await text(trend, '6 samples · PHT · Independent scales');
+    const weeklyCoverage = await coverage.textContent();
+    assert.notEqual(weeklyCoverage, dailyCoverage);
     await trend.getByRole('button', { name: '30 Days' }).click();
     await text(trend, '7 samples · PHT · Independent scales');
+    assert.notEqual(await coverage.textContent(), weeklyCoverage);
     await page.setViewportSize({ width: 390, height: 900 });
     assert.ok(await noOverflow());
     fixture = 'partial';
     await go();
-    await page.getByText('Provisional: Critical', { exact: true }).waitFor();
+    await page.getByRole('article', { name: 'Turbidity' }).getByText('0.500 V', { exact: true }).waitFor();
     await analyze.click();
     await text(fish, 'Preliminary match');
     await fish.getByText(/Missing: Dissolved Oxygen, Turbidity/).waitFor();
@@ -98,6 +110,9 @@ async function main() {
     assert.ok(await noOverflow());
     fixture = 'full';
     await go();
+    const turbidity = page.getByRole('article', { name: 'Turbidity' });
+    await text(turbidity, 'Calibrated');
+    assert.equal(await turbidity.getByText(/Estimated/).count(), 0);
     await analyze.click();
     await text(fish, 'Tied best match');
     await fish.getByText(/4\/4 parameters measured/).waitFor();
@@ -107,8 +122,63 @@ async function main() {
     await text(fish, 'Confirmed critical: Dissolved Oxygen');
     await analyze.click();
     assert.equal(await fish.getByRole('progressbar').count(), 0);
+    fixture = 'out-of-range';
+    for (const [width, observed] of [[320, true], [390, false]]) {
+      const phone = await browser.newPage({ serviceWorkers: 'block', isMobile: true, hasTouch: true,
+        deviceScaleFactor: 2, viewport: { width, height: 850 } });
+      phone.setDefaultTimeout(10000);
+      phone.on('pageerror', e => errors.push(e.message));
+      if (observed) await phone.clock.setFixedTime(new Date(now));
+      else await phone.addInitScript(() => {
+        Object.defineProperty(window, 'ResizeObserver', { value: undefined });
+        Object.defineProperty(Intl.DateTimeFormat.prototype, 'formatRange', { value: undefined });
+      });
+      await phone.route('**/api/**', routeApi);
+      await phone.goto(new URL('/dashboard', base).href);
+      const mobileTrend = phone.getByRole('region', { name: 'Water Quality Trends' });
+      const mobileTurbidity = phone.getByRole('article', { name: 'Turbidity' });
+      await mobileTurbidity.getByText('1.628 V', { exact: true }).waitFor().catch(async error => {
+        const visible = await phone.locator('body').innerText();
+        throw new Error(`Mobile ${width}px: ${error.message}\nPage errors: ${errors.join('; ')}\n${visible.slice(0, 300)}`);
+      });
+      await mobileTurbidity.getByText('Not assessed', { exact: true }).waitFor();
+      assert.doesNotMatch(await mobileTurbidity.innerText(), /estimated|ntu|provisional/i);
+      assert.equal(await mobileTurbidity.getByText('Calibrated', { exact: true }).count(), 0);
+      assert.equal(await mobileTrend.getByText(/No calibrated/).count(), 0);
+      const svg = mobileTrend.locator('svg.recharts-surface[tabindex="0"]');
+      await svg.scrollIntoViewIfNeeded();
+      if (screenshots && width === 390) {
+        await mobileTrend.screenshot({ path: join(screenshots, 'trends-mobile-fixture.png') });
+        await svg.scrollIntoViewIfNeeded();
+      }
+      await phone.waitForFunction(() => new Set(Array.from(document.querySelectorAll('.dashboard-trend-plot path.recharts-line-curve'))
+        .filter(path => path.getBBox().width > 0).map(path => path.getAttribute('stroke'))).size === 3);
+      const box = await svg.boundingBox();
+      assert.ok(box.width > 240 && box.width <= width && box.height >= 200, JSON.stringify(box));
+      const spans = await svg.locator('path.recharts-line-curve').evaluateAll(paths => [...new Set(paths.map(path => path.getAttribute('stroke')))]
+        .map(stroke => paths.filter(path => path.getAttribute('stroke') === stroke).map(path => path.getBBox()).filter(box => box.width > 0)
+          .reduce(([min, max], bounds) => [Math.min(min, bounds.y), Math.max(max, bounds.y + bounds.height)], [Infinity, -Infinity]))
+        .sort(([a], [b]) => a - b));
+      assert.equal(spans.length, 3);
+      assert.ok(spans[0][1] < spans[1][0] && spans[1][1] < spans[2][0], JSON.stringify(spans));
+      await phone.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await mobileTrend.locator('.dashboard-trend-picked').getByText('1.628 V', { exact: true }).waitFor();
+      for (const name of ['pH', 'Dissolved Oxygen (mg/L)']) {
+        const toggle = mobileTrend.getByRole('button', { name, exact: true });
+        await toggle.tap();
+        assert.equal(await toggle.getAttribute('aria-pressed'), 'false', name);
+      }
+      const caption = mobileTrend.locator('.dashboard-trend-caption > span').first();
+      assert.equal(await caption.textContent(), '6 samples · PHT');
+      await mobileTrend.getByRole('button', { name: '7 Days' }).tap();
+      assert.equal(await caption.textContent(), '7 samples · PHT');
+      await phone.setViewportSize({ width: width + 40, height: 850 });
+      await phone.waitForFunction(oldWidth => document.querySelector('.dashboard-trend-plot svg.recharts-surface')?.clientWidth > oldWidth, box.width);
+      assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await phone.close();
+    }
     assert.deepEqual(errors, []);
-    console.log('Combined chart, time filters, keyboard values and units, gaps, responsive layout, incomplete ranking, ties and critical blocking passed. No writes.');
+    console.log('Combined chart, separate traces, time filters, keyboard and tap values, mobile fallback sizing, calibration status and fish ranking passed. No writes.');
   } finally { await browser.close(); }
 }
 

@@ -5,7 +5,7 @@ import { recentHistoryLimit, upsertRecentHistoryRecord } from './historyRecords'
 
 const reading = (id: string, second: number, timestamp = ''): SessionRecord => ({
   id, timestamp, recordedAt: Number.isFinite(second) ? new Date(Date.UTC(2026, 10, 29, 0, 0, second)).toISOString() : undefined,
-  ph: 7, temperature: null, dissolvedOxygen: null, turbidity: null, ammonia: null, bestFish: '', score: null
+  ph: 7, temperature: null, dissolvedOxygen: null, turbidity: null, bestFish: '', score: null
 });
 
 test('saving a reading keeps the recent history bounded without truncating it to ten', () => {

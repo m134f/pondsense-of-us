@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Eye, KeyRound, Trash2 } from 'lucide-react';
 import { apiJson } from '../lib/api';
 import { confirmAction, showErrorToast, showSuccessToast } from '../lib/actionAlerts';
@@ -21,6 +21,9 @@ export function AdminUsers({ openCreate }: { openCreate: boolean }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [password, setPassword] = useState<{ name: string; value: string } | null>(null);
+  useEffect(() => {
+    if (password) void showSuccessToast('Farmer password reset.');
+  }, [password]);
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const query = search.trim().toLowerCase();
   const accounts = users.data?.users.filter(row => row.role === 'farmer' && row.phone !== '+639000000000') ?? [];
@@ -58,7 +61,6 @@ export function AdminUsers({ openCreate }: { openCreate: boolean }) {
       const r = await apiJson<{ temporaryPassword: string }>(`/api/admin/owners/${row.id}/reset-password`, { method: 'POST', body: '{}' });
       if (r.data?.temporaryPassword) {
         setSelected(null); setPassword({ name: row.fullName, value: r.data.temporaryPassword });
-        void showSuccessToast('Farmer password reset.');
       } else {
         setMessage({ text: r.error || 'Could not confirm password reset.', error: true });
         void showErrorToast('Password reset not confirmed.');
@@ -113,7 +115,8 @@ export function AdminUsers({ openCreate }: { openCreate: boolean }) {
       <FarmerRecords ownerId={owner.id} />
     </AdminDetails>}
     {owner && confirmation !== null && <AdminDetails title="Delete farmer account" close={cancelDelete} locked={busy}>
-      <p>Permanently delete <strong>{owner.fullName}</strong>? The account and its unused fishpen setup will be removed. Accounts with linked records cannot be deleted.</p>
+      <p>Permanently delete <strong>{owner.fullName}</strong>? This removes the account, its fishpen, water readings, harvest records, and SMS history and settings. This cannot be undone.</p>
+      {owner.deviceId != null && <p>Unassign any active ESP32 in Devices first. The hardware itself will not be deleted.</p>}
       <form onSubmit={event => { event.preventDefault(); void deleteFarmer(owner); }}>
         <label>Type DELETE to confirm<input value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" disabled={busy} /></label>
         <div className="admin-actions">

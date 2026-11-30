@@ -10,8 +10,7 @@ export function historyFishFit(row: SessionRecord, profiles: FishSpecies[]) {
       ph: chartValue('ph', row.ph),
       temperature: chartValue('temperature', row.temperature),
       dissolvedOxygen: chartValue('dissolvedOxygen', row.dissolvedOxygen),
-      turbidity: chartValue('turbidity', row.turbidity, row.turbidityEstimated),
-      ammonia: row.ammonia
+      turbidity: chartValue('turbidity', row.turbidity, row.turbidityEstimated)
     }
   );
   const first = ranked[0];

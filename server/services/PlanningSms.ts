@@ -8,8 +8,9 @@ export async function sendDailySms(db: Pool, owner: number, phone: string, messa
   const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
   const [previous] = await db.query<RowDataPacket[]>("SELECT id FROM alerts WHERE user_id = ? AND sms_sent = 1 AND DATE(sent_at) = CURDATE() LIMIT 1", [owner]);
   if (previous.length) return skipped('Daily SMS limit reached.');
-  const [claim] = await db.execute<ResultSetHeader>(`INSERT IGNORE INTO planning_sms_log (owner_user_id, send_day, kind, status) VALUES (?, ?, ?, 'pending')`, [owner, day, kind]);
-  if (!claim.affectedRows) return skipped('Daily SMS limit reached.');
+  const [claim] = await db.execute<ResultSetHeader>(`INSERT IGNORE INTO planning_sms_log (owner_user_id, send_day, kind, status)
+    SELECT id, ?, ?, 'pending' FROM users WHERE id = ? AND role = 'farmer' AND account_status = 'ACTIVE' FOR SHARE`, [day, kind, owner]);
+  if (!claim.affectedRows) return skipped('Daily SMS limit reached or farmer account is inactive.');
   // An ambiguous provider failure is not automatically resent: this avoids double texts.
   let result;
   try { result = await sender(phone, message); }

@@ -119,36 +119,47 @@ export function ownerAccountsRouter(db: Pool | null, legacyManagement = false) {
         await c.rollback();
         return res.status(farmer ? 409 : 404).json({ message: farmer ? 'Suspend this farmer account before deleting it.' : 'Farmer account not found.' });
       }
-      // Serialize account/fishpen changes and check historical references that lack foreign keys.
-      const [pens] = await c.execute<RowDataPacket[]>(`SELECT id, device_id, owner_enabled, owner_alert_phone, caretaker_phone, caretaker_enabled
-        FROM sms_fishpens WHERE owner_user_id = ? FOR UPDATE`, [id]);
-      const [[links]] = await c.execute<RowDataPacket[]>(`WITH target AS (SELECT ? AS id),
-        pens AS (SELECT id FROM sms_fishpens WHERE owner_user_id = (SELECT id FROM target))
-        SELECT (
-          EXISTS (SELECT 1 FROM water_readings WHERE user_id = target.id) OR
-          EXISTS (SELECT 1 FROM alerts WHERE user_id = target.id) OR
-          EXISTS (SELECT 1 FROM corrective_action_log WHERE user_id = target.id) OR
-          EXISTS (SELECT 1 FROM recommendation_history WHERE owner_user_id = target.id) OR
-          EXISTS (SELECT 1 FROM harvest_batches WHERE owner_user_id = target.id OR fishpen_id IN (SELECT id FROM pens)) OR
-          EXISTS (SELECT 1 FROM sensor_devices WHERE owner_user_id = target.id) OR
-          EXISTS (SELECT 1 FROM sensor_telemetry WHERE owner_user_id = target.id OR fishpen_id IN (SELECT id FROM pens)) OR
-          EXISTS (SELECT 1 FROM hardware_assignments WHERE owner_user_id = target.id OR fishpen_id IN (SELECT id FROM pens)) OR
-          EXISTS (SELECT 1 FROM planning_sms_log WHERE owner_user_id = target.id) OR
-          EXISTS (SELECT 1 FROM sms_water_state WHERE fishpen_id IN (SELECT id FROM pens)) OR
-          EXISTS (SELECT 1 FROM sms_water_attempts WHERE owner_user_id = target.id OR fishpen_id IN (SELECT id FROM pens)) OR
-          EXISTS (SELECT 1 FROM sms_critical_incidents WHERE owner_user_id = target.id OR fishpen_id IN (SELECT id FROM pens)) OR
-          EXISTS (SELECT 1 FROM sms_critical_state WHERE owner_user_id = target.id OR fishpen_id IN (SELECT id FROM pens)) OR
-          EXISTS (SELECT 1 FROM sms_critical_notifications WHERE owner_user_id = target.id OR fishpen_id IN (SELECT id FROM pens)) OR
-          EXISTS (SELECT 1 FROM admin_audit_logs WHERE admin_id = target.id) OR
-          EXISTS (SELECT 1 FROM owner_fishpen_assignments
-            WHERE updated_by = target.id OR (owner_user_id = target.id AND fishpen_id NOT IN (SELECT id FROM pens))
-            OR (owner_user_id <> target.id AND fishpen_id IN (SELECT id FROM pens)))
-        ) AS inUse FROM target`, [id]);
-      if (links.inUse || pens.some(pen => pen.device_id != null || pen.owner_alert_phone != null || pen.caretaker_phone != null || !pen.owner_enabled || pen.caretaker_enabled)) {
+      await c.execute('SELECT id FROM sms_fishpens WHERE owner_user_id = ? FOR UPDATE', [id]);
+      const [[activeAssignment]] = await c.execute<RowDataPacket[]>(`SELECT id FROM hardware_assignments
+        WHERE owner_user_id = ? AND ended_at IS NULL LIMIT 1 FOR UPDATE`, [id]);
+      if (activeAssignment) {
         await c.rollback();
-        return res.status(409).json({ message: 'This account has linked history, monitoring, or SMS settings. Keep it suspended to preserve those records.' });
+        return res.status(409).json({ message: 'Unassign the ESP32 in Devices before deleting this farmer.' });
       }
-      await c.execute('DELETE FROM owner_fishpen_assignments WHERE owner_user_id = ?', [id]);
+      // Protect records that belong to another farmer but reference this farmer's data.
+      const [[conflicts]] = await c.execute<RowDataPacket[]>(`WITH target AS (SELECT ? AS id),
+        pens AS (SELECT p.id FROM sms_fishpens p JOIN target ON p.owner_user_id = target.id),
+        assignments AS (SELECT a.id FROM hardware_assignments a JOIN target ON a.owner_user_id = target.id)
+        SELECT (
+          EXISTS (SELECT 1 FROM owner_fishpen_assignments WHERE owner_user_id <> target.id AND fishpen_id IN (SELECT id FROM pens)) OR
+          EXISTS (SELECT 1 FROM hardware_assignments WHERE owner_user_id <> target.id AND fishpen_id IN (SELECT id FROM pens)) OR
+          EXISTS (SELECT 1 FROM harvest_batches WHERE owner_user_id <> target.id AND fishpen_id IN (SELECT id FROM pens)) OR
+          EXISTS (SELECT 1 FROM sensor_telemetry WHERE NOT (owner_user_id <=> target.id)
+            AND (fishpen_id IN (SELECT id FROM pens) OR assignment_id IN (SELECT id FROM assignments))) OR
+          EXISTS (SELECT 1 FROM sms_water_attempts WHERE owner_user_id <> target.id AND fishpen_id IN (SELECT id FROM pens)) OR
+          EXISTS (SELECT 1 FROM sms_critical_incidents WHERE owner_user_id <> target.id AND fishpen_id IN (SELECT id FROM pens)) OR
+          EXISTS (SELECT 1 FROM sms_critical_state WHERE owner_user_id <> target.id AND fishpen_id IN (SELECT id FROM pens)) OR
+          EXISTS (SELECT 1 FROM sms_critical_notifications WHERE owner_user_id <> target.id AND fishpen_id IN (SELECT id FROM pens)) OR
+          EXISTS (SELECT 1 FROM alerts a JOIN water_readings r ON r.id = a.reading_id WHERE a.user_id <> target.id AND r.user_id = target.id) OR
+          EXISTS (SELECT 1 FROM corrective_action_log a JOIN water_readings r ON r.id = a.reading_id WHERE a.user_id <> target.id AND r.user_id = target.id)
+        ) AS found FROM target`, [id]);
+      if (conflicts.found) {
+        await c.rollback();
+        return res.status(409).json({ message: 'Records outside this account are linked to this farmer. Review those links before deleting.' });
+      }
+      const [[sending]] = await c.execute<RowDataPacket[]>(`SELECT id FROM sms_critical_notifications
+        WHERE owner_user_id = ? AND status = 'sending'
+        AND attempted_at >= DATE_SUB(UTC_TIMESTAMP(3), INTERVAL 2 MINUTE) LIMIT 1 FOR UPDATE`, [id]);
+      if (sending) {
+        await c.rollback();
+        return res.status(409).json({ message: 'An SMS is being sent for this farmer. Wait two minutes, then try again.' });
+      }
+      // User foreign keys cascade readings and harvest records and detach legacy devices.
+      for (const table of ['sms_critical_notifications', 'sms_critical_state', 'sms_critical_incidents',
+        'sms_water_attempts', 'planning_sms_log', 'sensor_telemetry', 'hardware_assignments', 'owner_fishpen_assignments']) {
+        await c.execute(`DELETE FROM ${table} WHERE owner_user_id = ?`, [id]);
+      }
+      await c.execute(`DELETE s FROM sms_water_state s JOIN sms_fishpens p ON p.id = s.fishpen_id WHERE p.owner_user_id = ?`, [id]);
       await c.execute('DELETE FROM sms_fishpens WHERE owner_user_id = ?', [id]);
       const [result] = await c.execute<ResultSetHeader>("DELETE FROM users WHERE id = ? AND role = 'farmer' AND account_status = 'SUSPENDED'", [id]);
       if (result.affectedRows !== 1) throw new Error('Farmer account changed during deletion.');

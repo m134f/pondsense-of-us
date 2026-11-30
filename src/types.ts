@@ -3,7 +3,6 @@ export type WaterParams = {
   temperature: number;
   dissolvedOxygen: number;
   turbidity: number;
-  ammonia: number;
 };
 
 export type FishSpecies = {
@@ -20,7 +19,6 @@ export type FishSpecies = {
     temperature: [number, number];
     dissolvedOxygen: [number, number];
     turbidity: [number, number];
-    ammonia: [number, number];
   };
 };
 
@@ -43,6 +41,8 @@ export type AlertItem = {
 export type SessionRecord = { [K in keyof WaterParams]: number | null } & {
   inputMode?: 'manual' | 'sensor';
   turbidityEstimated?: boolean;
+  turbidityVoltage?: number | null;
+  turbidityRaw?: number | null;
   id: string;
   timestamp: string;
   recordedAt?: string;

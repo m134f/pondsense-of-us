@@ -7,7 +7,7 @@ const now = Date.parse('2026-11-06T04:00:00Z');
 const measurement = (value: number, source: 'manual' | 'sensor' = 'sensor') => ({ value, source, recordedAt: new Date(now).toISOString() });
 test('missing parameters cannot become safe or enter a full score', () => {
   const items = recommend({ temperature: measurement(28), turbidity: measurement(50) }, referenceThresholds, now);
-  assert.equal(items.filter(i => i.state === 'missing').length, 3);
+  assert.equal(items.filter(i => i.state === 'missing').length, 2);
   assert.equal(waterSummary(items), 'incomplete');
   assert.equal(completeMeasuredValues(items), null);
   assert.ok(items.filter(i => i.state === 'missing').every(i => i.value === null));
@@ -15,21 +15,21 @@ test('missing parameters cannot become safe or enter a full score', () => {
 test('sensor freshness, manual freshness, disconnected and unverified values', () => {
   const values: Measurements = { ph: { ...measurement(7), recordedAt: new Date(now - 31000).toISOString() },
     temperature: { ...measurement(28), unavailable: true }, turbidity: { ...measurement(50), estimated: true },
-    dissolvedOxygen: { ...measurement(6, 'manual'), recordedAt: new Date(now - 3600000).toISOString() },
-    ammonia: { ...measurement(.02, 'manual'), recordedAt: new Date(now - 86400001).toISOString() } };
+    dissolvedOxygen: { ...measurement(6, 'manual'), recordedAt: new Date(now - 3600000).toISOString() } };
   const result = Object.fromEntries(recommend(values, referenceThresholds, now).map(i => [i.parameter, i.state]));
-  assert.deepEqual(result, { ph: 'stale', temperature: 'unavailable', turbidity: 'unverified', dissolvedOxygen: 'safe', ammonia: 'stale' });
+  assert.deepEqual(result, { ph: 'stale', temperature: 'unavailable', turbidity: 'unverified', dissolvedOxygen: 'safe' });
 });
-test('configured ranges and critical combination explain priority', () => {
-  const items = recommend({ temperature: measurement(31.8), dissolvedOxygen: measurement(4, 'manual'), ammonia: measurement(.08, 'manual') }, { ...referenceThresholds, temperature: [25, 30] }, now);
+test('configured ranges and genuine critical readings explain priority', () => {
+  const items = recommend({ temperature: measurement(31.8), dissolvedOxygen: measurement(2, 'manual') }, { ...referenceThresholds, temperature: [25, 30] }, now);
   assert.equal(items[0].priority, 'URGENT');
-  assert.equal(items.filter(i => i.rule === 'combined-low-do-high-ammonia-v1').length, 2);
+  assert.equal(items[0].rule, 'dissolvedOxygen-critical-v1');
   assert.equal(items.find(i => i.parameter === 'temperature')?.state, 'warning');
-  assert.match(recommendationCopy(items[0], false).why, /together/);
-  assert.match(recommendationCopy(items[0], true).why, /Sabay/);
+  assert.match(recommendationCopy(items[0], false).why, /critical limit/);
+  const legacy = { dissolvedOxygen: measurement(4, 'manual'), ammonia: measurement(.15, 'manual') };
+  assert.equal(waterSummary(recommend(legacy, referenceThresholds, now)), 'warning');
 });
-test('complete measured values preserve all five parameters without redistribution', () => {
-  const values = { ph: 7.5, temperature: 28, dissolvedOxygen: 6, turbidity: 50, ammonia: .02 };
+test('complete measured values preserve the four monitored parameters', () => {
+  const values = { ph: 7.5, temperature: 28, dissolvedOxygen: 6, turbidity: 50 };
   const items = recommend(Object.fromEntries(Object.entries(values).map(([k,v]) => [k, measurement(v, 'manual')])), referenceThresholds, now);
   assert.equal(waterSummary(items), 'incomplete');
   assert.equal(items.find(item => item.parameter === 'turbidity')?.state, 'not-assessed');
@@ -38,7 +38,7 @@ test('complete measured values preserve all five parameters without redistributi
 test('impossible sensor values cannot produce a safe assessment or full score', () => {
   const values: Measurements = {
     ph: measurement(16), temperature: measurement(28), dissolvedOxygen: measurement(-1),
-    turbidity: measurement(50), ammonia: measurement(.02)
+    turbidity: measurement(50)
   };
   const items = recommend(values, referenceThresholds, now);
   assert.equal(items.find(i => i.parameter === 'ph')?.state, 'unverified');
@@ -56,7 +56,7 @@ test('pH extremes, low oxygen and abnormal temperature are reported independentl
     assert.equal(items.find(i => i.parameter === 'temperature')?.state, 'warning');
     assert.equal(items.find(i => i.parameter === 'dissolvedOxygen')?.state, 'critical');
     assert.equal(items.find(i => i.parameter === 'turbidity')?.state, 'unverified');
-    assert.equal(items.find(i => i.parameter === 'ammonia')?.state, 'missing');
+    assert.equal(items.length, 4);
     assert.equal(waterSummary(items), 'critical');
     assert.equal(completeMeasuredValues(items), null);
   }

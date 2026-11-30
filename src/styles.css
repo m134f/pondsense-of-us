@@ -756,13 +756,14 @@
 .dashboard-period button, .dashboard-series button {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 38px; padding: 4px 9px;
   border: 1px solid var(--farmer-border); border-radius: 6px; color: #284452; font-size: .83rem; font-weight: 700;
-  transition: background-color 150ms ease;
+  touch-action: manipulation; transition: background-color 150ms ease;
 }
 .dashboard-period button[aria-pressed='true'] { background: #0b6257; color: #fff; border-color: #0b6257; }
 .dashboard-series button[aria-pressed='true'] { background: #eef6f5; border-color: #a8c7c0; }
 .dashboard-series button[aria-pressed='false'] { text-decoration: line-through; }
 .dashboard-series button i { width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%; }
-.dashboard-trend-plot { position: relative; height: 235px; min-width: 0; overflow: clip; }
+.dashboard-trend-plot { position: relative; width: 100%; height: 250px; min-width: 0; overflow: hidden; }
+.dashboard-trend-plot .recharts-cartesian-axis-tick text { fill: #425763; }
 .dashboard-trend-empty, .dashboard-fish-empty { color: #425763; border: 1px solid var(--farmer-border); background: #f7fafb; border-radius: 6px; }
 .dashboard-trend-empty { display: grid; place-items: center; height: 100%; padding: 12px; text-align: center; }
 .dashboard-trend-caption { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
@@ -813,7 +814,7 @@
   .dashboard-monitor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dashboard-fish-grid { grid-template-columns: minmax(0, 1fr); }
   .dashboard-trend, .dashboard-fish { padding: 10px; }
-  .dashboard-trend-plot { height: 175px; }
+  .dashboard-trend-plot { height: 216px; }
   .dashboard-period button, .dashboard-series button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {

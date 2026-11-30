@@ -18,13 +18,13 @@ export async function saveManualReading(db: Pool, owner: number, reading: Partia
     ph: row.ph === null ? null : Number(row.ph), temperature: row.temperature === null ? null : Number(row.temperature),
     dissolvedOxygen: row.dissolved_oxygen === null ? null : Number(row.dissolved_oxygen),
     turbidity: row.turbidity === null ? null : Number(row.turbidity),
-    ammonia: null, bestFish: '', score: null
+    bestFish: '', score: null
   });
   const insert = async (conn: Pool | PoolConnection) => {
     const [result] = await conn.execute<ResultSetHeader>(
-      `INSERT INTO water_readings (user_id, input_mode, ph, temperature, dissolved_oxygen, turbidity, ammonia, best_fish, best_score, confidence, status
+      `INSERT INTO water_readings (user_id, input_mode, ph, temperature, dissolved_oxygen, turbidity, best_fish, best_score, confidence, status
         ${saveTime ? ', recorded_at' : ''})
-        VALUES (?, 'manual', ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL${saveTime ? ', ?' : ''})`,
+        VALUES (?, 'manual', ?, ?, ?, ?, NULL, NULL, NULL, NULL${saveTime ? ', ?' : ''})`,
       [owner, ...values, ...(saveTime ? [saveTime] : [])]);
     const [rows] = await conn.execute<RowDataPacket[]>(`${selection} WHERE id = ? AND user_id = ?`, [result.insertId, owner]);
     return toSession(rows[0]);

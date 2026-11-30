@@ -3,7 +3,7 @@ import type { Pool } from 'mysql2/promise';
 import type { RowDataPacket, ResultSetHeader } from 'mysql2';
 import { verifyAuthToken } from '../auth';
 import { archiveRecommendations, planningContext } from '../services/PlanningService';
-import { parameters } from '../../src/lib/recommendations';
+import { isWaterParameter, parameters } from '../../src/lib/recommendations';
 
 export const observationCategories = ['normal', 'reduced_feeding', 'surface_gathering', 'unusual_color', 'unusual_odor', 'mortalities', 'net_damage', 'other'];
 export function planningRouter(db: Pool | null, shared = false) {
@@ -23,8 +23,9 @@ export function planningRouter(db: Pool | null, shared = false) {
     res.json(context);
   });
   router.get('/recommendations/history', async (req, res) => {
-    const clauses = ['owner_user_id = ?'];
-    const args: unknown[] = [verifyAuthToken(req)!.sub];
+    const clauses = ['owner_user_id = ?', `parameter_name IN (${parameters.map(() => '?').join(', ')})`,
+      "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.rule')), '') <> 'combined-low-do-high-ammonia-v1'"];
+    const args: unknown[] = [verifyAuthToken(req)!.sub, ...parameters];
     for (const [query, column] of [['parameter', 'parameter_name'], ['severity', 'severity'], ['fishpen', 'fishpen_name']] as const) {
       if (typeof req.query[query] === 'string' && req.query[query]) { clauses.push(`${column} = ?`); args.push(req.query[query]); }
     }
@@ -70,8 +71,8 @@ export function planningRouter(db: Pool | null, shared = false) {
     const owner = verifyAuthToken(req)!.sub;
     const batchId = Number(req.params.id);
     const { parameter, value } = req.body || {};
-    const limits: Record<string, [number, number]> = { ph: [0, 14], temperature: [-10, 60], dissolvedOxygen: [0, 30], turbidity: [0, 1000], ammonia: [0, 10] };
-    if (!parameters.includes(parameter) || !['number', 'string'].includes(typeof value) || String(value).trim() === '' || !Number.isFinite(Number(value)) || Number(value) < limits[parameter][0] || Number(value) > limits[parameter][1]) return res.status(400).json({ message: 'Enter an actual measured value within the instrument range.' });
+    const limits = { ph: [0, 14], temperature: [-10, 60], dissolvedOxygen: [0, 30], turbidity: [0, 1000] };
+    if (!isWaterParameter(parameter) || !['number', 'string'].includes(typeof value) || String(value).trim() === '' || !Number.isFinite(Number(value)) || Number(value) < limits[parameter][0] || Number(value) > limits[parameter][1]) return res.status(400).json({ message: 'Enter an actual measured value within the instrument range.' });
     const connection = await db!.getConnection();
     let measurementId = 0;
     try {

@@ -15,12 +15,14 @@ export async function loadReadingHistory(db: Pick<Pool, 'execute'>, owner: numbe
   const [rows] = await db.execute<RowDataPacket[]>(
     `SELECT * FROM (
        (SELECT CAST(id AS CHAR) AS id, input_mode, recorded_at, ph, temperature,
-        dissolved_oxygen, turbidity, ammonia, best_fish, best_score, 0 AS turbidity_estimated, NULL AS fishpen_id, NULL AS fishpen_name
+        dissolved_oxygen, turbidity, NULL AS turbidity_voltage, NULL AS turbidity_raw,
+        CASE WHEN ammonia IS NULL THEN best_fish END AS best_fish,
+        CASE WHEN ammonia IS NULL THEN best_score END AS best_score, NULL AS fishpen_id, NULL AS fishpen_name
         FROM water_readings WHERE user_id = ?${range('recorded_at')} ORDER BY recorded_at DESC, id DESC LIMIT 50)
        UNION ALL
        (SELECT CONCAT('sensor-', t.id) AS id, 'sensor' AS input_mode, COALESCE(sampled_at, recorded_at) AS recorded_at, ph,
         temperature_c AS temperature, dissolved_oxygen, turbidity_ntu AS turbidity,
-        NULL AS ammonia, NULL AS best_fish, NULL AS best_score, 0 AS turbidity_estimated, t.fishpen_id, a.fishpen_name
+        t.turbidity_voltage, t.turbidity_raw, NULL AS best_fish, NULL AS best_score, t.fishpen_id, a.fishpen_name
         FROM sensor_telemetry t LEFT JOIN hardware_assignments a ON a.id = t.assignment_id
         WHERE t.owner_user_id = ? AND t.water_contact_confirmed = TRUE${range('COALESCE(t.sampled_at, t.recorded_at)')}
         ORDER BY COALESCE(sampled_at, recorded_at) DESC, t.id DESC LIMIT 50)
@@ -35,13 +37,14 @@ export async function loadReadingHistory(db: Pick<Pool, 'execute'>, owner: numbe
       timestamp: validTime ? historyTimestamp(validTime) : '',
       recordedAt: validTime?.toISOString(),
       inputMode: row.input_mode,
-      turbidityEstimated: Boolean(row.turbidity_estimated),
+      turbidityEstimated: false,
       ph: row.ph === null ? null : Number(row.ph),
       ...(row.fishpen_id == null ? {} : { fishpenId: Number(row.fishpen_id), fishpenName: row.fishpen_name }),
       temperature: row.temperature === null ? null : Number(row.temperature),
       dissolvedOxygen: row.dissolved_oxygen === null ? null : Number(row.dissolved_oxygen),
       turbidity: row.turbidity === null ? null : Number(row.turbidity),
-      ammonia: row.ammonia === null ? null : Number(row.ammonia),
+      ...(row.turbidity_voltage == null ? {} : { turbidityVoltage: Number(row.turbidity_voltage) }),
+      ...(row.turbidity_raw == null ? {} : { turbidityRaw: Number(row.turbidity_raw) }),
       bestFish: String(row.best_fish || ''),
       score: row.best_score === null ? null : Number(row.best_score)
     };

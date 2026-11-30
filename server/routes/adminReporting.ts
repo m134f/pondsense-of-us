@@ -104,7 +104,7 @@ export function adminReportingRouter(db: Pool | null, shared = false) {
     if (!db) return res.status(503).json({ message: 'Database is required.' });
     try {
       const [readings] = await db.query<RowDataPacket[]>(`SELECT t.id, t.device_id, d.device_name, u.full_name AS owner_name,
-        t.sampled_at, t.recorded_at, t.ph, t.temperature_c, t.turbidity_ntu, t.water_contact_confirmed
+        t.sampled_at, t.recorded_at, t.ph, t.temperature_c, t.turbidity_ntu, t.turbidity_voltage, t.turbidity_raw, t.water_contact_confirmed
         ${shared ? ', t.dissolved_oxygen, a.fishpen_name AS fishpen_at_upload' : ''}
         FROM sensor_telemetry t LEFT JOIN sensor_devices d ON d.id = t.device_id
         ${shared ? 'LEFT JOIN hardware_assignments a ON a.id = t.assignment_id' : ''}

@@ -8,8 +8,7 @@ export function configuredProfile(row: Record<string, unknown>): FishSpecies | u
   const n = (key: string) => row[key] == null || String(row[key]).trim() === '' ? NaN : Number(row[key]);
   const ranges: FishSpecies['ranges'] = {
     ph: [n('optimal_ph_min'), n('optimal_ph_max')], temperature: [n('optimal_temp_min'), n('optimal_temp_max')],
-    dissolvedOxygen: [n('optimal_do_min'), n('optimal_do_max')], turbidity: [n('optimal_turb_min'), n('optimal_turb_max')],
-    ammonia: [0, n('max_ammonia')]
+    dissolvedOxygen: [n('optimal_do_min'), n('optimal_do_max')], turbidity: [n('optimal_turb_min'), n('optimal_turb_max')]
   };
   if (!Object.values(ranges).every(([lo, hi]) => Number.isFinite(lo) && Number.isFinite(hi) && lo >= 0 && lo < hi)) return;
   return { ...base, ranges };
@@ -21,7 +20,8 @@ export function buildCatalog(rows: Record<string, unknown>[]) {
     if (!row) return { id: s.id, name: s.name, validationPending: true };
     const profile = configuredProfile(row);
     if (profile) profiles.push(profile);
-    return { ...row, name: s.name, validationPending: !profile };
+    const { max_ammonia: _legacy, ...fields } = row;
+    return { ...fields, name: s.name, validationPending: !profile };
   });
   return { fish, profiles };
 }

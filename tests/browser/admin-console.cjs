@@ -57,7 +57,7 @@ async function main() {
       }
       if (url.pathname === '/api/admin/users/2/status' && method === 'PATCH') farmer.accountStatus = request.postDataJSON().status;
       if (method === 'DELETE' && url.pathname === '/api/admin/owners/2') {
-        return route.fulfill({ status: 409, json: { message: 'This account has linked history and was not deleted.' } });
+        return route.fulfill({ status: 409, json: { message: 'Unassign the ESP32 in Devices before deleting this farmer.' } });
       }
       if (method === 'DELETE' && url.pathname === '/api/admin/owners/4') {
         assert.deepEqual(request.postDataJSON(), { confirm: 'DELETE' });
@@ -87,9 +87,9 @@ async function main() {
         '/api/admin/hardware/1/assign': { assignmentId: 'b' },
         '/api/admin/hardware/1/key': { hardwareId: 1, deviceKey: 'fixture-replacement-key' },
         '/api/admin/owners/2/reset-password': { temporaryPassword: 'fixture-reset' },
-        '/api/admin/telemetry': { readings: [{ id: 1, owner_name: farmer.fullName, device_id: 14, recorded_at: now, sampled_at: null, ph: null, temperature_c: 28, water_contact_confirmed: 1 },
+        '/api/admin/telemetry': { readings: [{ id: 1, owner_name: farmer.fullName, device_id: 14, recorded_at: now, sampled_at: null, ph: null, temperature_c: 28, turbidity_voltage: '1.628', water_contact_confirmed: 1 },
           { id: 2, owner_name: 'Not this device', device_id: 15, recorded_at: now, temperature_c: 29 }] },
-        '/api/admin/logs': { logs: [{ id: 4, user_id: 2, full_name: farmer.fullName, recorded_at: now, ph: 9, status: null },
+        '/api/admin/logs': { logs: [{ id: 4, user_id: 2, full_name: farmer.fullName, recorded_at: now, ph: 9, ammonia: 0.5, status: null },
           { id: 5, user_id: 3, full_name: other.fullName, recorded_at: now, ph: 8 }] },
         '/api/admin/water-sms': { logs: [{ id: 8, owner_user_id: 2, log_type: 'incident', fishpen_name: farmer.fishpenName, status: 'accepted' },
           { id: 9, owner_user_id: 3, log_type: 'incident', fishpen_name: other.fishpenName, status: 'failed' }] },
@@ -175,7 +175,18 @@ async function main() {
     await farmerDetail.getByText('Farmer records', { exact: true }).click();
     const manual = farmerDetail.getByRole('table', { name: 'Manual analyses' });
     await manual.getByText('Not classified').waitFor();
+    assert.doesNotMatch(await manual.innerText(), /ammonia|nh3/i);
     assert.equal(await manual.getByText(other.fullName).count(), 0);
+    if (process.env.PONDSENSE_ADMIN_RECORDS_ONLY === '1') {
+      await go('/admin/devices');
+      await page.getByRole('table', { name: 'Registered hardware' }).getByRole('button', { name: 'Shared ESP32', exact: true }).click();
+      const boardDetail = page.getByRole('dialog', { name: 'Shared ESP32' });
+      await boardDetail.getByText('Upload history', { exact: true }).click();
+      await boardDetail.getByRole('table', { name: 'ESP32 uploads' }).getByText('1.628 V', { exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+      console.log('Admin farmer records omit ammonia; ESP32 upload history shows raw voltage without verified NTU.');
+      return;
+    }
     const download = page.waitForEvent('download');
     await farmerDetail.getByRole('button', { name: 'Export CSV' }).click();
     const csv = fs.readFileSync(await (await download).path(), 'utf8');
@@ -202,7 +213,7 @@ async function main() {
     await farmerDetail.getByRole('button', { name: 'Delete account' }).click();
     await confirmDelete.getByLabel('Type DELETE to confirm').fill('DELETE');
     await confirmDelete.getByRole('button', { name: 'Delete permanently' }).click();
-    await confirmDelete.getByRole('alert').filter({ hasText: 'linked history' }).waitFor();
+    await confirmDelete.getByRole('alert').filter({ hasText: 'Unassign the ESP32 in Devices' }).waitFor();
     await toast('Account deletion not confirmed.', 'error').waitFor();
     await confirmDelete.getByRole('button', { name: 'Cancel' }).click();
     await farmerDetail.getByRole('button', { name: 'Reactivate account' }).click();
@@ -219,6 +230,7 @@ async function main() {
     await page.getByRole('searchbox', { name: 'Search users' }).fill(unused.fullName);
     await farmerTable.getByRole('button', { name: 'View', exact: true }).click();
     await page.getByRole('dialog', { name: unused.fullName }).getByRole('button', { name: 'Delete account' }).click();
+    await confirmDelete.getByText(/water readings, harvest records, and SMS history/).waitFor();
     await confirmDelete.getByLabel('Type DELETE to confirm').fill('DELETE');
     await confirmDelete.getByRole('button', { name: 'Delete permanently' }).click();
     await page.locator('.swal2-toast').getByText('Farmer account deleted.').waitFor();
@@ -233,6 +245,7 @@ async function main() {
     await device.getByText('Upload history', { exact: true }).click();
     const uploads = device.getByRole('table', { name: 'ESP32 uploads' });
     await uploads.getByText('Confirmed', { exact: true }).waitFor();
+    await uploads.getByText('1.628 V', { exact: true }).waitFor();
     assert.equal(await uploads.getByText('Not this device').count(), 0);
     await page.keyboard.press('Escape');
 

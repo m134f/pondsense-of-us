@@ -2,12 +2,12 @@ import { fishDatabase } from "../data/fish";
 import type { AlertItem, FishScore, FishSpecies, WaterParams } from "../types";
 
 const weights: Record<keyof WaterParams, number> = {
-  ph: 0.25,
-  temperature: 0.2,
-  dissolvedOxygen: 0.25,
-  turbidity: 0.15,
-  ammonia: 0.15
+  ph: 25,
+  temperature: 20,
+  dissolvedOxygen: 25,
+  turbidity: 15
 };
+const totalWeight = Object.values(weights).reduce((total, weight) => total + weight, 0);
 
 export function scoreParameter(value: number, [min, max]: [number, number]) {
   if (value >= min && value <= max) {
@@ -29,11 +29,10 @@ export function analyzeWaterQuality(params: WaterParams, fishDb: FishSpecies[] =
         ph: scoreParameter(params.ph, fish.ranges.ph),
         temperature: scoreParameter(params.temperature, fish.ranges.temperature),
         dissolvedOxygen: scoreParameter(params.dissolvedOxygen, fish.ranges.dissolvedOxygen),
-        turbidity: scoreParameter(params.turbidity, fish.ranges.turbidity),
-        ammonia: scoreParameter(params.ammonia, fish.ranges.ammonia)
+        turbidity: scoreParameter(params.turbidity, fish.ranges.turbidity)
       };
       const score = Math.round(
-        Object.entries(breakdown).reduce((sum, [key, value]) => sum + value * weights[key as keyof WaterParams], 0)
+        Object.entries(breakdown).reduce((sum, [key, value]) => sum + value * weights[key as keyof WaterParams], 0) / totalWeight
       );
       const confidence: FishScore["confidence"] = score >= 85 ? "High" : score >= 65 ? "Medium" : "Low";
       return { fish, score, confidence, breakdown };
@@ -59,22 +58,6 @@ export function detectRisks(params: WaterParams): AlertItem[] {
     });
   }
 
-  if (params.ammonia > 0.1) {
-    alerts.push({
-      level: "critical",
-      title: "Critical Ammonia",
-      message: "Ammonia is high enough to stress or kill fish.",
-      actions: ["Stop feeding for 24-48 hours", "Remove organic waste", "Improve aeration", "Consult BFAR/LGU before treatment"]
-    });
-  } else if (params.ammonia > 0.05) {
-    alerts.push({
-      level: "warning",
-      title: "Ammonia Warning",
-      message: "Ammonia is above the preferred safe range.",
-      actions: ["Reduce feeding", "Remove leftover feeds and organic waste", "Improve aeration", "Monitor again after several hours"]
-    });
-  }
-
   if (params.ph < 6 || params.ph > 9) {
     alerts.push({
       level: "critical",
@@ -93,15 +76,6 @@ export function detectRisks(params: WaterParams): AlertItem[] {
     });
   }
 
-  if (params.dissolvedOxygen < 5 && params.ammonia > 0.05) {
-    alerts.push({
-      level: "critical",
-      title: "Combined DO + Ammonia Risk",
-      message: "Low oxygen combined with ammonia creates a serious stress condition.",
-      actions: ["Recheck both dissolved oxygen and ammonia", "Inspect fish for surface swimming or gasping", "If oxygen-related distress is observed, manually deploy a suitable aerator or paddle wheel if safe", "If severe distress persists and fish are marketable, consider early harvest and seek expert guidance"]
-    });
-  }
-
   return alerts.length
     ? alerts
     : [{ level: "safe", title: "All Parameters Safe", message: "Water quality is within acceptable ranges.", actions: ["Continue daily monitoring"] }];
@@ -110,8 +84,8 @@ export function detectRisks(params: WaterParams): AlertItem[] {
 export function feedingAdvice(params: WaterParams, date = new Date()) {
   const hour = date.getHours();
   const isFeedingTime = (hour >= 6 && hour < 8) || (hour >= 16 && hour < 18);
-  if (params.ammonia > 0.05 || params.dissolvedOxygen < 5) {
-    return "Pause or reduce feeding because ammonia or oxygen is not safe.";
+  if (params.dissolvedOxygen < 5) {
+    return "Pause or reduce feeding because dissolved oxygen is low.";
   }
   return isFeedingTime
     ? "It is feeding time. Feed gradually and remove leftovers."

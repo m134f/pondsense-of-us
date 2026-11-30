@@ -349,9 +349,9 @@ try {
   await primary.page.getByLabel('Enrollment request').fill(appleToken);
   await primary.page.getByLabel('Credential type to approve').selectOption(sync);
   await primary.page.getByText(/may be available on other devices/).waitFor();
-  primary.page.once('dialog', dialog => dialog.accept());
   await primary.page.getByRole('button', { name: 'Approve device enrollment' }).click();
-  await primary.page.getByRole('status').filter({ hasText: 'Saved.' }).waitFor();
+  await primary.page.getByRole('dialog', { name: /Authorize this/ }).getByRole('button', { name: 'Approve enrollment' }).click();
+  await primary.page.locator('.swal2-toast').getByText('Passkey enrollment approved.').waitFor();
   await apple.page.getByLabel('Device name').fill('Virtual iPhone passkey');
   await apple.page.getByRole('button', { name: 'Continue after approval' }).click();
   await apple.page.waitForURL(`${origin}/admin/dashboard`);
@@ -392,8 +392,8 @@ try {
   const appleItem = primary.page.getByRole('listitem').filter({ hasText: 'Virtual iPhone passkey' });
   await appleItem.getByText(/Sync-eligible passkey/).waitFor();
   await appleItem.getByText(/Backup state: Backed up/).waitFor();
-  primary.page.once('dialog', dialog => dialog.accept());
   await appleItem.getByRole('button', { name: 'Revoke' }).click();
+  await primary.page.getByRole('dialog', { name: 'Revoke Virtual iPhone passkey?' }).getByRole('button', { name: 'Revoke passkey' }).click();
   await appleItem.getByText(/Revoked/).waitFor();
   await apple.step('/admin/session', undefined, 403);
   await syncedCopy.step('/admin/session', undefined, 403);
@@ -458,7 +458,38 @@ try {
 
   const unused = await backup.step('/admin/owners', { fullName: 'Disposable farmer', phone: '+639100000013', fishpenName: 'Empty pen' });
   const linked = await backup.step('/admin/owners', { fullName: 'Farmer with history', phone: '+639100000014', fishpenName: 'Pen with history' });
-  await db.execute("INSERT INTO water_readings (user_id, input_mode, ph) VALUES (?, 'manual', 7)", [linked.id]);
+  const [[linkedPen]] = await db.execute('SELECT id FROM sms_fishpens WHERE owner_user_id = ?', [linked.id]);
+  const [[otherPen]] = await db.execute('SELECT id FROM sms_fishpens WHERE owner_user_id = ?', [farmer.id]);
+  await db.execute("UPDATE sms_fishpens SET caretaker_phone = '+639100000015', caretaker_enabled = TRUE WHERE id = ?", [linkedPen.id]);
+  const ids = {
+    old: '8b80ebbd-a19d-4272-b0a4-c2483564841c',
+    other: '548628a1-f8b6-43d0-9261-c427c68045aa'
+  };
+  const [device] = await db.execute("INSERT INTO sensor_devices (device_name, api_key_hash) VALUES ('Fixture ESP32', 'fixture-only')");
+  const [board] = await db.execute("INSERT INTO registered_hardware (name, chip_id, credential_device_id) VALUES ('Fixture ESP32', 'EFEFEFEFEFEF', ?)", [device.insertId]);
+  const addAssignment = (id, owner, pen) => db.execute(`INSERT INTO hardware_assignments
+    (id, hardware_id, owner_user_id, fishpen_id, fishpen_name) VALUES (?, ?, ?, ?, 'Fixture pen')`, [id, board.insertId, owner, pen]);
+  await addAssignment(ids.old, linked.id, linkedPen.id);
+  const addTelemetry = (owner, pen, assignment) => db.execute(`INSERT INTO sensor_telemetry
+    (device_id, hardware_id, owner_user_id, fishpen_id, assignment_id, turbidity_raw, turbidity_voltage)
+    VALUES (?, ?, ?, ?, ?, 34, 1.2)`, [device.insertId, board.insertId, owner, pen, assignment]);
+  await addTelemetry(linked.id, linkedPen.id, ids.old);
+  const [manual] = await db.execute("INSERT INTO water_readings (user_id, input_mode, ph) VALUES (?, 'manual', 7)", [linked.id]);
+  const [batch] = await db.execute(`INSERT INTO harvest_batches (owner_user_id, fishpen_id, species, stocking_date, stocked_count, target_harvest_date)
+    VALUES (?, ?, 'Tilapia', '2026-01-01', 12, '2026-02-01')`, [linked.id, linkedPen.id]);
+  await db.execute("INSERT INTO harvest_events (batch_id, harvest_type, harvest_date, fish_count, weight_kg) VALUES (?, 'partial', '2026-02-01', 3, 1.5)", [batch.insertId]);
+  await db.execute("INSERT INTO harvest_mortalities (batch_id, mortality_date, dead_count) VALUES (?, '2026-02-01', 1)", [batch.insertId]);
+  await db.execute("INSERT INTO planning_sms_log (owner_user_id, send_day, kind, status) VALUES (?, UTC_DATE(), 'harvest', 'sent')", [linked.id]);
+  await db.execute("INSERT INTO sms_water_state (fishpen_id, parameter_name, signature, measured_at) VALUES (?, 'ph', 'safe', UTC_TIMESTAMP(3))", [linkedPen.id]);
+  const [incident] = await db.execute(`INSERT INTO sms_critical_incidents (fishpen_id, owner_user_id, device_id, opened_at)
+    VALUES (?, ?, ?, UTC_TIMESTAMP(3))`, [linkedPen.id, linked.id, device.insertId]);
+  await db.execute(`INSERT INTO sms_critical_state (fishpen_id, owner_user_id, device_id, incident_id, counts_json, confirmed_json, ever_critical_json, values_json)
+    VALUES (?, ?, ?, ?, '{}', '[]', '[]', '{}')`, [linkedPen.id, linked.id, device.insertId, incident.insertId]);
+  const [pending] = await db.execute(`INSERT INTO sms_critical_notifications
+    (incident_id, fishpen_id, owner_user_id, device_id, fishpen_name, recipient_type, recipient_phone, kind, critical_keys, source_kind,
+      source_id, measured_at, message, status, attempted_at) VALUES (?, ?, ?, ?, 'Fixture pen', 'caretaker', '+639100000015', 'initial',
+      'ph', 'telemetry', 1, UTC_TIMESTAMP(3), 'Fixture only', 'sending', UTC_TIMESTAMP(3))`,
+  [incident.insertId, linkedPen.id, linked.id, device.insertId]);
   const unusedPath = `/admin/owners/${unused.id}`;
   const deletion = { confirm: 'DELETE' };
   await legacyBrowser.step(unusedPath, deletion, 401, 'DELETE');
@@ -466,9 +497,36 @@ try {
   await backup.step(unusedPath, { confirm: '' }, 400, 'DELETE');
   await backup.step(unusedPath, deletion, 409, 'DELETE');
   for (const id of [unused.id, linked.id]) await backup.step(`/admin/users/${id}/status`, { status: 'SUSPENDED' }, 200, 'PATCH');
-  await backup.step(`/admin/owners/${linked.id}`, deletion, 409, 'DELETE');
+  const linkedPath = `/admin/owners/${linked.id}`;
+  assert.match((await backup.step(linkedPath, deletion, 409, 'DELETE')).message, /Unassign the ESP32/);
+  await backup.step(`/admin/hardware/${board.insertId}/unassign`, { assignmentId: ids.old });
+  await db.execute('UPDATE sensor_devices SET owner_user_id = ? WHERE id = ?', [linked.id, device.insertId]);
+  await addAssignment(ids.other, farmer.id, otherPen.id);
+  const [otherTelemetry] = await addTelemetry(farmer.id, otherPen.id, ids.other);
+  const [conflict] = await addTelemetry(farmer.id, linkedPen.id, ids.old);
+  assert.match((await backup.step(linkedPath, deletion, 409, 'DELETE')).message, /outside this account/);
   const [[preserved]] = await db.execute('SELECT COUNT(*) AS count FROM water_readings WHERE user_id = ?', [linked.id]);
   assert.equal(preserved.count, 1);
+  await db.execute('DELETE FROM sensor_telemetry WHERE id = ?', [conflict.insertId]);
+  assert.match((await backup.step(linkedPath, deletion, 409, 'DELETE')).message, /An SMS is being sent/);
+  await db.execute("UPDATE sms_critical_notifications SET status = 'accepted' WHERE id = ?", [pending.insertId]);
+  assert.deepEqual(await backup.step(linkedPath, deletion, 200, 'DELETE'), { deleted: true });
+  for (const table of ['sms_fishpens', 'owner_fishpen_assignments', 'hardware_assignments', 'sensor_telemetry',
+    'harvest_batches', 'planning_sms_log', 'sms_critical_notifications', 'sms_critical_incidents', 'sms_critical_state']) {
+    const [[row]] = await db.execute(`SELECT COUNT(*) AS count FROM ${table} WHERE owner_user_id = ?`, [linked.id]);
+    assert.equal(row.count, 0, table);
+  }
+  for (const [table, column, key] of [['water_readings', 'id', manual.insertId],
+    ['harvest_events', 'batch_id', batch.insertId], ['harvest_mortalities', 'batch_id', batch.insertId],
+    ['sms_water_state', 'fishpen_id', linkedPen.id]]) {
+    const [[row]] = await db.execute(`SELECT COUNT(*) AS count FROM ${table} WHERE ${column} = ?`, [key]);
+    assert.equal(row.count, 0, table);
+  }
+  const [[retained]] = await db.execute(`SELECT d.owner_user_id, d.is_active, a.owner_user_id AS assigned_owner
+    FROM sensor_devices d JOIN registered_hardware h ON h.credential_device_id = d.id
+    JOIN hardware_assignments a ON a.active_hardware_id = h.id JOIN sensor_telemetry t ON t.assignment_id = a.id
+    WHERE d.id = ? AND t.id = ?`, [device.insertId, otherTelemetry.insertId]);
+  assert.deepEqual(retained, { owner_user_id: null, is_active: 1, assigned_owner: farmer.id });
   assert.deepEqual(await backup.step(unusedPath, deletion, 200, 'DELETE'), { deleted: true });
   const [[remaining]] = await db.execute(`SELECT
     (SELECT COUNT(*) FROM users WHERE id = ?) AS users,
@@ -479,7 +537,7 @@ try {
   assert.deepEqual(JSON.parse(audit.details), { ownerId: unused.id });
   await backup.step(unusedPath, deletion, 404, 'DELETE');
   assert.equal((await farmerBrowser.step('/session')).user.id, farmer.id);
-  console.log('PASS: only a verified admin can delete a confirmed unused suspended farmer; linked history and other farmers are preserved.');
+  console.log('PASS: a verified admin can delete a suspended farmer and their records; active assignments, other farmers, and shared hardware are protected.');
 
   // Rehearse the operator-only recovery runbook on this synthetic database, not a public API.
   const superseded = await probe.signIn();

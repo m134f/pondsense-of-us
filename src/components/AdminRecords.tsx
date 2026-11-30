@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Download } from 'lucide-react';
+import { turbidityOutput } from '../lib/turbidityOutput';
 import { AdminBadge, AdminLoad, AdminRefresh, AdminTable, adminTime, exportAdminCsv, useAdminResource } from './AdminControls';
 
 type Entry = Record<string, unknown>;
@@ -8,6 +9,7 @@ type Report = { label: string; url: string; result: string; fields: Field[]; not
 const missing = '\u2014';
 const blank = (value: unknown) => value == null || value === '' ? missing : String(value);
 const text = (label: string, key: string): Field => ({ label, cell: row => row[key] });
+const readingNumber = (value: unknown) => typeof value === 'number' || typeof value === 'string' && value.trim() !== '' ? Number(value) : null;
 const time = (label: string, key: string): Field => ({ label, cell: row => row[key], display: value => adminTime(value) || missing });
 const status = (label: string, value: (row: Entry) => string): Field => ({ label, cell: value,
   display: value => <AdminBadge tone={/critical|fail/i.test(String(value)) ? 'danger' : /warning|unknown|unconfirmed/i.test(String(value)) ? 'warning' : 'neutral'}>{blank(value)}</AdminBadge> });
@@ -21,13 +23,16 @@ const telemetry: Report = {
   label: 'ESP32 uploads', url: '/api/admin/telemetry', result: 'readings',
   note: 'Latest 250 stored uploads. Fishpen is shown only when recorded at upload.',
   fields: [text('Telemetry ID', 'id'), time('Sample time', 'sampled_at'), time('Upload time', 'recorded_at'), { label: 'Device', cell: device }, text('Farmer at upload', 'owner_name'), text('Fishpen at upload', 'fishpen_at_upload'),
-    text('pH', 'ph'), text('Temp (\u00b0C)', 'temperature_c'), text('DO (mg/L)', 'dissolved_oxygen'), text('Turbidity (NTU)', 'turbidity_ntu'), status('Water contact', contact)]
+    text('pH', 'ph'), text('Temp (\u00b0C)', 'temperature_c'), text('DO (mg/L)', 'dissolved_oxygen'),
+    { label: 'Turbidity', cell: row => Number(row.water_contact_confirmed) === 1
+      ? turbidityOutput(readingNumber(row.turbidity_ntu), readingNumber(row.turbidity_voltage), readingNumber(row.turbidity_raw)) : missing },
+    status('Water contact', contact)]
 };
 const analyses = (mode: 'manual' | 'sensor'): Report => ({
   label: mode === 'manual' ? 'Manual analyses' : 'Saved sensor analyses', url: `/api/admin/logs?mode=${mode}`, result: 'logs',
   note: 'Latest 250 saved analyses in this view. Missing fields and unclassified records are not assumed safe.',
   fields: [time('Recorded', 'recorded_at'), text('Farmer', 'full_name'), text('pH', 'ph'), text('Temp (\u00b0C)', 'temperature'), text('DO (mg/L)', 'dissolved_oxygen'),
-    text('Turbidity (NTU)', 'turbidity'), text('NH3 (mg/L)', 'ammonia'), text('Best fish', 'best_fish'), text('Score', 'best_score'), status('Status', analysisStatus)]
+    text('Turbidity (NTU)', 'turbidity'), text('Best fish', 'best_fish'), text('Score', 'best_score'), status('Status', analysisStatus)]
 });
 const waterSms: Report = {
   label: 'Fishpen water SMS', url: '/api/admin/water-sms', result: 'logs',

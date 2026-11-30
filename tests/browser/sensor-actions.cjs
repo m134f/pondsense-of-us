@@ -85,7 +85,7 @@ async function main() {
     scenario = 'normal';
     await page.goto(url);
     await section.getByRole('heading', { name: 'Readings within the guidance range' }).waitFor();
-    await section.getByText('Turbidity: No calibrated reading').waitFor();
+    await section.getByText('Turbidity: 2.500 V').waitFor();
     assert.equal(await section.getByRole('article').count(), 0);
     await section.getByText('Previous manual assessment', { exact: true }).click();
     await section.getByText('Based on a saved manual test, not the live sensor.').waitFor();
@@ -97,9 +97,8 @@ async function main() {
       await page.setViewportSize({ width, height: 920 });
       scenario = 'fish-comparison';
       await page.goto(url);
-      await turbidity.getByText('~22.50 NTU', { exact: true }).waitFor();
-      await turbidity.getByText('Provisional: Safe', { exact: true }).waitFor();
-      assert.deepEqual(await turbidity.locator(':scope > *').allTextContents(), ['Turbidity', '~22.50 NTU', 'Provisional: Safe', 'Estimated']);
+      await turbidity.getByText('2.500 V', { exact: true }).waitFor();
+      assert.deepEqual(await turbidity.locator(':scope > *').allTextContents(), ['Turbidity', '2.500 V', 'Not assessed']);
       assert.equal(await turbidity.getByText(/^(Safe|Warning|Critical)$/).count(), 0);
       assert.equal(await comparison.getByRole('heading', { level: 3 }).count(), 0);
       await analyze.focus();
@@ -116,25 +115,25 @@ async function main() {
     await translated.getByRole('button', { name: 'Suriin', exact: true }).waitFor();
     await translated.getByText(/Tabla ang nanguna/).waitFor();
     await page.getByRole('article', { name: 'Labo ng Tubig', exact: true })
-      .getByText('Paunang: Ligtas', { exact: true }).waitFor();
+      .getByText('Hindi tinatasa', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'English', exact: true }).click();
     scenario = 'extrapolated';
     await page.goto(url);
-    await turbidity.getByText('~61.79 NTU', { exact: true }).waitFor();
-    await turbidity.getByText('Provisional: Warning', { exact: true }).waitFor();
-    assert.equal(await turbidity.locator('strong').getAttribute('title'), 'Extrapolated');
-    await turbidity.getByText('Estimated', { exact: true }).waitFor();
+    await turbidity.getByText('1.602 V', { exact: true }).waitFor();
+    assert.doesNotMatch(await turbidity.innerText(), /NTU|estimated|provisional/i);
     scenario = 'estimate-critical';
     await page.goto(url);
-    await turbidity.getByText('Provisional: Critical', { exact: true }).waitFor();
+    await turbidity.getByText('0.500 V', { exact: true }).waitFor();
+    assert.doesNotMatch(await turbidity.innerText(), /NTU|estimated|critical/i);
     assert.equal(await section.getByRole('article', { name: 'Turbidity' }).count(), 0);
     scenario = 'custom-rule';
     await page.goto(url);
-    await turbidity.getByText('~22.50 NTU', { exact: true }).waitFor();
-    await turbidity.getByText('Provisional: Warning', { exact: true }).waitFor();
+    await turbidity.getByText('2.500 V', { exact: true }).waitFor();
+    assert.equal(await turbidity.getByText(/^Provisional:/).count(), 0);
     scenario = 'invalid-turbidity';
     await page.goto(url);
-    await turbidity.getByText('Invalid result', { exact: true }).waitFor();
+    await turbidity.getByText('3.300 V', { exact: true }).waitFor();
+    await turbidity.getByText('Not assessed', { exact: true }).waitFor();
     assert.equal(await turbidity.getByText(/^Provisional:/).count(), 0);
     scenario = 'calibrated-safe';
     await page.goto(url);
@@ -155,8 +154,8 @@ async function main() {
       await section.getByText('No live sensor recommendation is available.').waitFor();
       assert.equal(await section.getByRole('article').count(), 0);
       if (scenario === 'stale') {
-        await turbidity.getByText('Provisional: Warning', { exact: true }).waitFor();
-        await turbidity.getByText('Estimated · Stale', { exact: true }).waitFor();
+        await turbidity.getByText('1.602 V', { exact: true }).waitFor();
+        await turbidity.getByText('Not assessed', { exact: true }).waitFor();
         await comparison.getByText('Waiting for fresh sensor readings.').waitFor();
         assert.equal(await analyze.isEnabled(), false);
       } else assert.equal(await turbidity.getByText(/^Provisional:/).count(), 0);

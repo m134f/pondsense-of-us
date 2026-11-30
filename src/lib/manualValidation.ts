@@ -9,7 +9,7 @@ export function isManualDecimalDraft(value: string) {
 // Existing backend measurement limits, not recommended fish-safety ranges.
 export const manualLimits: Record<keyof WaterParams, [number, number]> = {
   ph: [0, 14], temperature: [0, 60], dissolvedOxygen: [0, 30],
-  turbidity: [0, 1000], ammonia: [0, 10]
+  turbidity: [0, 1000]
 };
 
 export function validateManual(input: Record<string, unknown>) {

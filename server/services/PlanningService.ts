@@ -1,6 +1,6 @@
 import type { Pool } from 'mysql2/promise';
 import type { RowDataPacket } from 'mysql2';
-import { recommend, referenceThresholds, waterSummary, type Measurements, type Thresholds } from '../../src/lib/recommendations';
+import { isWaterParameter, recommend, referenceThresholds, waterSummary, type Measurements, type Thresholds } from '../../src/lib/recommendations';
 import { assignedFishpen } from './OwnerFishpen';
 
 export async function planningContext(db: Pool, owner: number, batchId = 0, now = Date.now(), snapshot?: Measurements, shared = false) {
@@ -16,9 +16,9 @@ export async function planningContext(db: Pool, owner: number, batchId = 0, now 
     const [fish] = await db.query<RowDataPacket[]>('SELECT * FROM fish_species WHERE name = ?', [batch.species]);
     if (fish[0]) {
       const f = fish[0];
-      const fields = ['optimal_ph_min', 'optimal_ph_max', 'optimal_temp_min', 'optimal_temp_max', 'optimal_do_min', 'optimal_do_max', 'optimal_turb_min', 'optimal_turb_max', 'max_ammonia'];
+      const fields = ['optimal_ph_min', 'optimal_ph_max', 'optimal_temp_min', 'optimal_temp_max', 'optimal_do_min', 'optimal_do_max', 'optimal_turb_min', 'optimal_turb_max'];
       const configured: Thresholds = { ph: [Number(f.optimal_ph_min), Number(f.optimal_ph_max)], temperature: [Number(f.optimal_temp_min), Number(f.optimal_temp_max)],
-        dissolvedOxygen: [Number(f.optimal_do_min), Number(f.optimal_do_max)], turbidity: [Number(f.optimal_turb_min), Number(f.optimal_turb_max)], ammonia: [0, Number(f.max_ammonia)] };
+        dissolvedOxygen: [Number(f.optimal_do_min), Number(f.optimal_do_max)], turbidity: [Number(f.optimal_turb_min), Number(f.optimal_turb_max)] };
       if (fields.every(field => f[field] != null && String(f[field]).trim() !== '' && Number.isFinite(Number(f[field]))) && Object.values(configured).every(([min, max]) => min < max)) {
         ranges = configured;
         reference = String(batch.species);
@@ -46,8 +46,8 @@ export async function planningContext(db: Pool, owner: number, batchId = 0, now 
     const [manual] = await db.query<RowDataPacket[]>('SELECT * FROM batch_water_measurements WHERE batch_id = ? ORDER BY id DESC', [batchId]);
     const seen = new Set<string>();
     for (const row of manual) {
-      const key = row.parameter_name as keyof Measurements;
-      if (seen.has(key)) continue;
+      const key = row.parameter_name;
+      if (!isWaterParameter(key) || seen.has(key)) continue;
       seen.add(key);
       const recordedAt = new Date(row.recorded_at).toISOString();
       if (!measurements[key]?.recordedAt || Date.parse(recordedAt) > Date.parse(measurements[key]!.recordedAt!)) {
@@ -56,7 +56,7 @@ export async function planningContext(db: Pool, owner: number, batchId = 0, now 
     }
   } else {
     const [manual] = await db.query<RowDataPacket[]>("SELECT * FROM water_readings WHERE user_id = ? AND input_mode = 'manual' ORDER BY id DESC LIMIT 1", [owner]);
-    if (manual[0]) for (const [key, col] of [['ph', 'ph'], ['temperature', 'temperature'], ['dissolvedOxygen', 'dissolved_oxygen'], ['turbidity', 'turbidity'], ['ammonia', 'ammonia']] as const) {
+    if (manual[0]) for (const [key, col] of [['ph', 'ph'], ['temperature', 'temperature'], ['dissolvedOxygen', 'dissolved_oxygen'], ['turbidity', 'turbidity']] as const) {
       const row = manual[0];
       const recordedAt = new Date(row.recorded_at).toISOString();
       if (!measurements[key]?.recordedAt || Date.parse(recordedAt) > Date.parse(measurements[key]!.recordedAt!)) measurements[key] = { value: row[col] === null ? null : Number(row[col]), source: 'manual', recordedAt };
@@ -76,11 +76,12 @@ export async function archiveRecommendations(db: Pool, owner: number, kind: 'sen
     : `SELECT * FROM ${table} WHERE id = ?`, [sourceId]);
   const source = sources[0];
   if (!source || (kind === 'sensor' && Number(source.owner_user_id) !== owner) || (kind === 'manual' && Number(source.user_id) !== owner) || (kind === 'batch-manual' && Number(source.batch_id) !== batchId)) return null;
+  if (kind === 'batch-manual' && !isWaterParameter(source.parameter_name)) return null;
   const snapshot: Measurements = {};
   const measurementTime = kind === 'sensor' ? source.sampled_at : source.recorded_at;
   const recordedAt = measurementTime == null ? null : source.sampled_iso ?? new Date(measurementTime).toISOString();
   const columns = kind === 'sensor' ? { ph: 'ph', temperature: 'temperature_c', turbidity: 'turbidity_ntu', dissolvedOxygen: 'dissolved_oxygen' } :
-    kind === 'manual' ? { ph: 'ph', temperature: 'temperature', turbidity: 'turbidity', dissolvedOxygen: 'dissolved_oxygen', ammonia: 'ammonia' } : { [source.parameter_name]: 'measurement_value' };
+    kind === 'manual' ? { ph: 'ph', temperature: 'temperature', turbidity: 'turbidity', dissolvedOxygen: 'dissolved_oxygen' } : { [source.parameter_name]: 'measurement_value' };
   for (const [key, col] of Object.entries(columns)) snapshot[key as keyof Measurements] = {
     value: source[col] == null ? null : Number(source[col]), source: kind === 'sensor' ? 'sensor' : 'manual', recordedAt
   };

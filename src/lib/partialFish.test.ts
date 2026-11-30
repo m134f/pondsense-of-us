@@ -40,9 +40,9 @@ test("equal measured fit remains a tie broken by fish name", () => {
   assert.deepEqual(ranked.map(item => item.fish.name), ['Bangus (Milkfish)', 'Tilapia']);
 });
 
-test('manual dissolved oxygen and ammonia measurements affect the preliminary ranking', () => {
-  const ranked = rankPartialFish(profiles, { dissolvedOxygen: 4, ammonia: 0.04 });
-  assert.ok(ranked.every(item => item.checks.length === 2));
+test('manual dissolved oxygen affects the preliminary ranking; retired fields are ignored', () => {
+  const readings = { dissolvedOxygen: 4, ammonia: 0.04 };
+  const ranked = rankPartialFish(profiles, readings);
   assert.ok(ranked.every(item => item.checks.some(check => check.key === 'dissolvedOxygen')));
-  assert.ok(ranked.every(item => item.checks.some(check => check.key === 'ammonia')));
+  assert.ok(ranked.every(item => item.checks.length === 1));
 });

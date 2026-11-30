@@ -1,18 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, TrendingUp } from 'lucide-react';
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, usePlotArea, useXAxisInverseDataSnapScale } from 'recharts';
+import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis, usePlotArea, useXAxisInverseDataSnapScale } from 'recharts';
 import { filterTrendReadings, makeTrendSeries, trendParameters, trendRanges, type TrendParameter, type TrendRange, type TrendReading } from '../lib/sensorTrends';
+import { turbidityOutput } from '../lib/turbidityOutput';
 
 type Lang = 'en' | 'tl';
 type Point = ReturnType<typeof makeTrendSeries>['rows'][number];
-type PlotRow = { time: number; values: Record<TrendParameter, Point> };
+type PlotRow = { time: number; reading: TrendReading; values: Record<TrendParameter, Point> };
 type Connection = 'live' | 'stale' | 'offline' | 'checking' | 'unverified' | 'no-upload';
 
 const metadata = {
-  ph: { en: 'pH', tl: 'pH', unit: 'pH', color: '#7645b3' },
-  temperature: { en: 'Temperature', tl: 'Temperatura', unit: '\u00b0C', color: '#b75308' },
-  dissolvedOxygen: { en: 'Dissolved Oxygen', tl: 'Natunaw na Oxygen', unit: 'mg/L', color: '#1760bb' },
-  turbidity: { en: 'Turbidity', tl: 'Labo ng Tubig', unit: 'NTU', color: '#157047' }
+  ph: { en: 'pH', tl: 'pH', axis: 'pH', unit: 'pH', color: '#7645b3' },
+  temperature: { en: 'Temperature', tl: 'Temperatura', axis: 'Temp', unit: '\u00b0C', color: '#b75308' },
+  dissolvedOxygen: { en: 'Dissolved Oxygen', tl: 'Natunaw na Oxygen', axis: 'DO', unit: 'mg/L', color: '#1760bb' },
+  turbidity: { en: 'Turbidity', tl: 'Labo ng Tubig', axis: 'NTU', unit: 'NTU', color: '#157047' }
 };
 
 function domainFor(rows: Point[]): [number, number] {
@@ -42,6 +43,24 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
   const [days, setDays] = useState<TrendRange>(1);
   const [hidden, setHidden] = useState<TrendParameter[]>([]);
   const [selectedTime, setSelectedTime] = useState<number | null>(null);
+  const plotRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const plot = plotRef.current!;
+    const measure = () => {
+      const width = plot.clientWidth, height = plot.clientHeight;
+      setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
+    };
+    measure();
+    // Keep the chart usable on mobile browsers without ResizeObserver.
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    observer?.observe(plot);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
   const tl = lang === 'tl';
   const locale = tl ? 'fil-PH' : 'en-PH';
   const { points, untimedIds } = useMemo(() => filterTrendReadings(readings, days, now), [readings, days, now]);
@@ -51,24 +70,37 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
     dissolvedOxygen: makeTrendSeries(points, 'dissolvedOxygen', untimedIds),
     turbidity: makeTrendSeries(points, 'turbidity', untimedIds)
   }), [points, untimedIds]);
-  const rows: PlotRow[] = points.map(([time], i) => ({ time, values: {
+  const rows: PlotRow[] = points.map(([time, reading], i) => ({ time, reading, values: {
     ph: series.ph.rows[i], temperature: series.temperature.rows[i],
     dissolvedOxygen: series.dissolvedOxygen.rows[i], turbidity: series.turbidity.rows[i]
   } }));
   const shown = trendParameters.filter(key => !hidden.includes(key));
   const plotted = shown.filter(key => series[key].latest);
   const single = plotted.length === 1 ? plotted[0] : null;
-  const start = rows[0]?.time ?? now, end = rows.at(-1)?.time ?? now;
+  const scales = Object.fromEntries(plotted.map(key => [key, domainFor(series[key].rows)])) as Partial<Record<TrendParameter, [number, number]>>;
+  const start = rows[0]?.time ?? now, end = rows[rows.length - 1]?.time ?? now;
   const span = end - start;
-  const domain: [number, number] = span ? [start, end] : [start - 30_000, end + 30_000];
+  const padding = span ? Math.ceil(span * .02) : 30_000;
+  const domain: [number, number] = [start - padding, end + padding];
+  const divisions = size.width < 420 ? 2 : 4;
+  const timeTicks = span ? Array.from({ length: divisions + 1 }, (_, i) => start + Math.round(i * span / divisions)) : [start];
   const stamp = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  const sampleDate = new Intl.DateTimeFormat(locale, {
+    timeZone: 'Asia/Manila', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit'
+  });
+  const sampleRange = !rows.length ? null : start === end ? sampleDate.format(start)
+    : typeof sampleDate.formatRange === 'function' ? sampleDate.formatRange(start, end)
+      : `${sampleDate.format(start)} - ${sampleDate.format(end)}`;
   const tick = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Manila', ...(span >= 86_400_000
-    ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit', ...(span < 180_000 ? { second: '2-digit' } : {}) }) });
+    ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit', ...(span < 300_000 ? { second: '2-digit' } : {}) }) });
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   const label = (row: PlotRow, key: TrendParameter) => {
+    if (key === 'turbidity') {
+      const sample = row.reading;
+      return turbidityOutput(sample.turbidityNtu, sample.voltage, sample.rawValue, sample.turbidityEstimated);
+    }
     const point = row.values[key];
-    return point.value != null ? `${number.format(point.value)} ${metadata[key].unit}` :
-      point.uncalibrated ? (tl ? 'Hindi calibrated' : 'Uncalibrated') : (tl ? 'Walang sukat' : 'No reading');
+    return point.value != null ? `${number.format(point.value)} ${metadata[key].unit}` : (tl ? 'Walang sukat' : 'No reading');
   };
   const sampleDetails = (row: PlotRow) => <><strong>{stamp.format(row.time)} PHT</strong><dl>{shown.map(key => (
     <div key={key}><dt>{metadata[key][lang]}</dt><dd>{label(row, key)}</dd></div>
@@ -95,25 +127,37 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
           onClick={() => { setDays(choice); setSelectedTime(null); }}><CalendarDays size={15} aria-hidden="true" />{rangeName(choice)}</button>)}
       </div>
     </header>
-    <div className="dashboard-trend-plot">
-      {plotted.length ? <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-        <LineChart data={rows} margin={{ top: 12, right: 20, bottom: 4, left: 8 }} accessibilityLayer>
-          <CartesianGrid vertical={false} stroke="#dce6e8" />
-          <XAxis type="number" dataKey="time" scale="time" domain={domain} allowDataOverflow tickCount={5}
-            minTickGap={20} tickFormatter={time => tick.format(time)} tick={{ fontSize: 11 }} />
-          {plotted.map(key => <YAxis key={key} yAxisId={key} domain={domainFor(series[key].rows)} hide={single !== key}
-            width={52} tickCount={5} tickFormatter={value => number.format(value)} tick={{ fontSize: 11 }} unit={` ${metadata[key].unit}`} />)}
+    <div className="dashboard-trend-plot" ref={plotRef}>
+      {plotted.length ? size.width > 0 && size.height > 0 &&
+        <LineChart data={rows} width={size.width} height={size.height} margin={{ top: 8, right: 16, bottom: 2, left: 0 }} accessibilityLayer>
+          <CartesianGrid horizontal={Boolean(single)} vertical={false} stroke="#dce6e8" />
+          <XAxis type="number" dataKey="time" scale="time" domain={domain} allowDataOverflow ticks={timeTicks}
+            minTickGap={10} tickMargin={6} tickFormatter={time => tick.format(time)} tick={{ fontSize: 11 }} />
+          {single ? <YAxis domain={scales[single]} width={size.width < 420 ? 42 : 52} tickCount={4}
+            tickFormatter={value => number.format(value)} tick={{ fontSize: 11 }} /> :
+            <YAxis domain={[0, plotted.length]} ticks={plotted.map((_, index) => index + .5)} width={38}
+              tickFormatter={value => metadata[plotted[plotted.length - 1 - Math.floor(value)]].axis}
+              axisLine={false} tickLine={false} tick={{ fontSize: 11 }} />}
+          {!single && plotted.slice(1).map((key, index) => <ReferenceLine key={key} y={index + 1} stroke="#dce6e8" />)}
           <Tooltip content={({ active, label: time }) => {
             const row = active ? rows.find(point => point.time === Number(time)) : null;
             return row ? <div className="dashboard-trend-tooltip">{sampleDetails(row)}</div> : null;
           }} />
-          {plotted.flatMap(key => series[key].segments.map(segment => <Line key={`${key}-${segment}`} yAxisId={key}
-            name={metadata[key][lang]} dataKey={(row: PlotRow) => row.values[key].segment === segment ? row.values[key].value : null}
+          {plotted.flatMap((key, index) => series[key].segments.map(segment => <Line key={`${key}-${segment}`}
+            name={metadata[key][lang]} dataKey={(row: PlotRow) => {
+              const { value, segment: rowSegment } = row.values[key];
+              if (value == null || rowSegment !== segment) return null;
+              if (single) return value;
+              // Give each parameter a separate band on the shared time axis.
+              const [low, high] = scales[key]!;
+              return plotted.length - 1 - index + .12 + .76 * (value - low) / (high - low);
+            }}
             type="linear" stroke={metadata[key].color} strokeWidth={2}
-            dot={{ r: 2.5, fill: metadata[key].color, strokeWidth: 0 }} activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />))}
+            dot={{ r: size.width < 420 && rows.length > 20 ? 1.5 : 2.5, fill: metadata[key].color, strokeWidth: 0 }}
+            activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />))}
           <SampleTap pick={setSelectedTime} />
         </LineChart>
-      </ResponsiveContainer> : <p className="dashboard-trend-empty" role="status">{noData}</p>}
+        : <p className="dashboard-trend-empty" role="status">{noData}</p>}
     </div>
     <div className="dashboard-series" role="group" aria-label={tl ? 'Mga linya sa tsart' : 'Chart series'}>
       {trendParameters.map(key => <button key={key} type="button" aria-pressed={shown.includes(key)}
@@ -123,13 +167,14 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
     </div>
     <div className="dashboard-trend-caption">
       <span>{tl ? `${rows.length} sample · PHT` : `${rows.length} samples · PHT`}{plotted.length > 1 && (tl ? ' · Magkakahiwalay na scale' : ' · Independent scales')}</span>
+      {sampleRange && <span>{tl ? 'Oras ng mga sample' : 'Sample timestamps'}: {sampleRange} (PHT)</span>}
       {deviceMessage && <span>{deviceMessage}</span>}
       {readings.length >= 60 && <span>{tl ? 'Hanggang 60 pinakahuling tala.' : 'Up to 60 recent samples.'}</span>}
       {untimedIds.length > 0 && <span>{tl ? `${untimedIds.length} sample na walang tiyak na oras` : `${untimedIds.length} untimed samples omitted`}</span>}
       {state === 'error' && <button type="button" className="soft-button" onClick={onRetry}>{tl ? 'Subukan muli' : 'Try again'}</button>}
     </div>
     {picked && <div className="dashboard-trend-tooltip dashboard-trend-picked" role="status">{sampleDetails(picked)}</div>}
-    {plotted.length > 0 && <details className="dashboard-trend-readings">
+    {rows.length > 0 && shown.length > 0 && <details className="dashboard-trend-readings">
       <summary>{tl ? 'Talaan ng mga sukat' : 'View readings'}</summary>
       <div className="farmer-table-frame" tabIndex={0}>
         <table><thead><tr><th scope="col">{tl ? 'Oras (PHT)' : 'Time (PHT)'}</th>{shown.map(key => <th key={key} scope="col">{metadata[key][lang]}</th>)}</tr></thead>

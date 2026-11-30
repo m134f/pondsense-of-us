@@ -12,6 +12,7 @@ export type TrendReading = {
   dissolvedOxygen?: number | null;
   temperatureC: number | null;
   turbidityNtu: number | null;
+  voltage?: number | null;
   rawValue?: number | null;
   turbidityEstimated?: boolean;
 };

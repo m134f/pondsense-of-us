@@ -1,10 +1,10 @@
 import type { Pool } from 'mysql2/promise';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
-import type { Measurements, Parameter } from '../../src/lib/recommendations';
+import { isWaterParameter, type Measurements, type Parameter } from '../../src/lib/recommendations';
 import { assignedFishpen } from './OwnerFishpen';
 import { isSmsConfigured, sendSms } from '../sms';
 import { incidentRecipients, waterSmsPolicy } from './FishpenSms';
-import { advanceIncident, chooseNotification, sensorSnapshot, SNAPSHOT_MAX_AGE_MS, type IncidentState } from './IncidentPolicy';
+import { advanceIncident, chooseNotification, sensorSnapshot, ROLLING_DAY_MS, SNAPSHOT_MAX_AGE_MS, type IncidentState } from './IncidentPolicy';
 
 const sqlTime = (ms: number) => new Date(ms).toISOString().slice(0, 23).replace('T', ' ');
 const parseJson = <T>(value: unknown, fallback: T): T => {
@@ -53,16 +53,24 @@ export async function queueIncidentSms(db: Pool, input: { owner: number; deviceI
         [input.deviceId, input.assignmentId ?? null, row.incident_id ?? null, row.sampled_iso ? sqlTime(Date.parse(row.sampled_iso)) : null, row.confirmed_json, row.ever_critical_json, pen.id]);
       await connection.commit(); return;
     }
+    const historicalKeys = parseJson<unknown[]>(row.ever_critical_json, []);
+    const activeKeys = historicalKeys.filter(isWaterParameter);
+    const retiredIncident = Boolean(row.incident_id && historicalKeys.length && !activeKeys.length);
     const previous: IncidentState = {
       lastAt: asMs(row.sampled_iso),
       counts: parseJson(row.counts_json, {}),
-      confirmed: parseJson(row.confirmed_json, []),
-      everCritical: parseJson(row.ever_critical_json, []),
+      confirmed: parseJson<unknown[]>(row.confirmed_json, []).filter(isWaterParameter),
+      everCritical: activeKeys,
       recoverySince: asMs(row.recovery_iso)
     };
     const result = advanceIncident(previous, snapshot);
     if (!result) { await connection.rollback(); return; }
     let incidentId: number | null = row.incident_id ? Number(row.incident_id) : null;
+    if (retiredIncident) {
+      await connection.execute("UPDATE sms_critical_incidents SET status = 'ended', resolved_at = UTC_TIMESTAMP(3) WHERE id = ?", [incidentId]);
+      await connection.execute("UPDATE sms_critical_notifications SET status = 'cancelled', provider_response = 'Monitoring parameter retired.' WHERE incident_id = ? AND status = 'pending'", [incidentId]);
+      incidentId = null;
+    }
     if (result.resolved && incidentId) {
       await connection.execute("UPDATE sms_critical_incidents SET status = 'resolved', resolved_at = ? WHERE id = ?", [sqlTime(snapshot.at), incidentId]);
       await connection.execute("UPDATE sms_critical_notifications SET status = 'cancelled', provider_response = 'Incident resolved.' WHERE incident_id = ? AND status = 'pending'", [incidentId]);
@@ -91,15 +99,12 @@ export async function queueIncidentSms(db: Pool, input: { owner: number; deviceI
       }
       const [budgetRows] = await connection.query<RowDataPacket[]>(`SELECT kind, status,
         DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS created_iso FROM sms_critical_notifications
-        WHERE recipient_phone = ? ORDER BY id DESC LIMIT 100`, [recipient.phone]);
-      const history = budgetRows.map(item => ({ kind: String(item.kind), at: Date.parse(item.created_iso), status: String(item.status) }))
-        .sort((a, b) => a.at - b.at);
+        WHERE recipient_phone = ? AND created_at > ? AND status <> 'cancelled'`, [recipient.phone, sqlTime(now - ROLLING_DAY_MS)]);
+      const history = budgetRows.map(item => ({ kind: String(item.kind), at: Date.parse(item.created_iso), status: String(item.status) }));
       const announced = new Set(prior.filter(item => item.status !== 'cancelled').flatMap(item => String(item.critical_keys).split(',').filter(Boolean)));
       const kind = !prior.some(item => item.kind === 'initial' && item.status !== 'cancelled') ? 'initial'
         : keys.some(key => !announced.has(key)) ? 'update' : 'reminder';
-      if (kind !== 'initial' && !chooseNotification(kind, history, now)) continue;
-      if (kind === 'initial' && (history.filter(item => item.status !== 'cancelled' && (item.kind === 'initial' || item.kind === 'reminder')).length >= 3 ||
-          !chooseNotification('initial', prior.map(item => ({ kind: String(item.kind), at: Date.parse(item.created_iso), status: String(item.status) })), now))) continue;
+      if (!chooseNotification(kind, history, now)) continue;
       await connection.execute(`INSERT IGNORE INTO sms_critical_notifications
         (incident_id, fishpen_id, owner_user_id, device_id, fishpen_name, recipient_type, recipient_phone,
          kind, critical_keys, source_kind, source_id, measured_at, message, assignment_id)
@@ -142,7 +147,8 @@ export async function drainIncidentSms(db: Pool, sender = sendSms, configured = 
         DATE_FORMAT(last_sampled_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS sampled_iso FROM sms_critical_state WHERE fishpen_id = ?`, [job.fishpen_id]);
       const current = parseJson<Parameter[]>(states[0]?.confirmed_json, []);
       const permitted = pens[0] && incidentRecipients(pens[0] as Parameters<typeof incidentRecipients>[0]).some(r => r.phone === job!.recipient_phone && r.type === job!.recipient_type);
-      const currentKeys = String(job.critical_keys).split(',').filter(Boolean).sort().join(',') === [...current].sort().join(',');
+      const jobKeys = String(job.critical_keys).split(',').filter(Boolean);
+      const currentKeys = jobKeys.length > 0 && jobKeys.every(isWaterParameter) && jobKeys.sort().join(',') === [...current].sort().join(',');
       const fresh = Date.now() - Date.parse(job.measured_iso) <= SNAPSHOT_MAX_AGE_MS &&
         states[0]?.sampled_iso && Date.now() - Date.parse(states[0].sampled_iso) <= SNAPSHOT_MAX_AGE_MS;
       const status = permitted && Number(states[0]?.incident_id) === Number(job.incident_id) &&
