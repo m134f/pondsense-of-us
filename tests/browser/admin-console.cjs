@@ -183,7 +183,7 @@ async function main() {
       await page.getByRole('table', { name: 'Registered hardware' }).getByRole('button', { name: 'Shared ESP32', exact: true }).click();
       const boardDetail = page.getByRole('dialog', { name: 'Shared ESP32' });
       await boardDetail.getByText('Upload history', { exact: true }).click();
-      await boardDetail.getByRole('table', { name: 'ESP32 uploads' }).getByText('~60.65 NTU · Warning · Uncalibrated', { exact: true }).waitFor();
+      await boardDetail.getByRole('table', { name: 'ESP32 uploads' }).getByText('~60.65 NTU · Warning · NTU not verified', { exact: true }).waitFor();
       assert.deepEqual(errors, []);
       console.log('Admin farmer records omit ammonia; ESP32 upload history labels estimated NTU and provisional status.');
       return;
@@ -246,9 +246,9 @@ async function main() {
     await device.getByText('Upload history', { exact: true }).click();
     const uploads = device.getByRole('table', { name: 'ESP32 uploads' });
     await uploads.getByText('Confirmed', { exact: true }).first().waitFor();
-    await uploads.getByText('~60.65 NTU · Warning · Uncalibrated', { exact: true }).waitFor();
+    await uploads.getByText('~60.65 NTU · Warning · NTU not verified', { exact: true }).waitFor();
     for (const [ntu, status] of [[55, 'Safe'], [55.01, 'Warning'], [100, 'Warning'], [100.01, 'Critical']]) {
-      await uploads.getByText(`~${ntu.toFixed(2)} NTU · ${status} · Uncalibrated`, { exact: true }).waitFor();
+      await uploads.getByText(`~${ntu.toFixed(2)} NTU · ${status} · NTU not verified`, { exact: true }).waitFor();
     }
     assert.equal(await uploads.getByText('Not this device').count(), 0);
     await page.keyboard.press('Escape');

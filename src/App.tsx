@@ -3,7 +3,7 @@ import { confirmAction, showErrorToast, showSuccessToast, showWarningToast } fro
 import { historyRecordDay, historyTimestamp, manilaDay, resolveHistoryRange, type HistoryPeriod } from './lib/historyDates';
 import { upsertRecentHistoryRecord } from './lib/historyRecords';
 import { sensorTurbidityValue, compareSensorSamples, sensorConnectionState } from './lib/sensorDisplay';
-import { sensorTurbidityDisplay, sensorTurbidityText, turbidityOutput, uncalibratedTurbidityLabel } from './lib/turbidityOutput';
+import { sensorTurbidityDisplay, sensorTurbidityText, turbidityOutput, unverifiedTurbidityLabel } from './lib/turbidityOutput';
 import { proposedTurbidityRule, turbidityStatusLabel, type TurbidityAlertRule } from './lib/turbidityAlert';
 import { SessionLoading } from './components/SessionLoading';
 import { apiErrorMessage } from './lib/apiError';
@@ -1485,7 +1485,7 @@ function SensorFishComparison({ telemetry, live, fish, rule, lang }: {
               if (key === 'turbidity' && provisionalTurbidity?.value != null) return <div key={key}>
                 <dt><info.Icon size={16} aria-hidden="true" />{info[lang]}</dt>
                 <dd><strong>~{provisionalTurbidity.value.toFixed(info.decimals)}{info.unit}</strong>
-                  <small>{turbidityStatusLabel(provisionalTurbidity.status, tl)} · {uncalibratedTurbidityLabel(tl)}</small></dd>
+                  <small>{turbidityStatusLabel(provisionalTurbidity.status, tl)} · {unverifiedTurbidityLabel(tl)}</small></dd>
                 <dd data-fit="missing">{tl ? 'Hindi kasama sa score' : 'Not scored'}</dd>
               </div>;
               const label = !check ? (tl ? 'Walang sukat' : 'Not measured')
@@ -1519,8 +1519,6 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
   const assessed = Object.values(statuses).filter(status => status !== null);
   const tone = !live || !assessed.length ? 'neutral' : assessed.includes('critical') ? 'critical' : assessed.includes('warning') ? 'warning' : 'safe';
   const overall = tone === 'neutral' ? (tl ? 'Walang live na pagtatasa' : 'No live assessment') : shortStatusText(tone, lang);
-  const coverage = live && assessed.length ? (tl ? `${assessed.length}/4 nasuri` : `${assessed.length}/4 assessed`)
-    + (assessed.length < 4 ? (tl ? ' · Bahagya' : ' · Partial') : '') : '';
   const lastUpload = telemetry ? Date.parse(telemetry.receivedAt || telemetry.recordedAt) : NaN;
   const online = Number.isFinite(lastUpload) && Math.max(0, now - lastUpload) < SENSOR_OFFLINE_MS;
   const deviceLabel = requestState === 'loading' ? (tl ? 'Sinusuri...' : 'Checking...') : requestState === 'error' ? (tl ? 'Hindi makumpirma' : 'Unable to verify')
@@ -1528,13 +1526,20 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
       : telemetry ? (online ? 'Online' : 'Offline') : (tl ? 'Wala pang upload' : 'No upload yet');
   const sampleTime = telemetry ? Date.parse(telemetry.sampledAt ?? telemetry.recordedAt) : NaN;
   const turbidity = sensorTurbidityDisplay(telemetry?.turbidityNtu, telemetry?.voltage, telemetry?.turbidityEstimated);
+  const available = Object.values({ ...values, turbidity: turbidity.value }).filter(value => value !== null).length;
+  const coverage = live && available > 0 ? (tl ? `${available}/4 may sukat` : `${available}/4 readings available`) : '';
+  const turbidityExcluded = live && assessed.length > 0 && turbidity.value !== null && statuses.turbidity === null;
   const freshness = live ? 'Live' : tl ? 'Lumang sukat' : 'Stale';
   const Condition = tone === 'safe' ? Check : tone === 'neutral' ? Activity : AlertTriangle;
   return <section className="dashboard-monitor" aria-label={tl ? 'Kasalukuyang mga sukat' : 'Current measurements'}>
     <div className="dashboard-monitor-grid">
       <div className="dashboard-condition" data-tone={tone}>
         <Condition size={26} aria-hidden="true" />
-        <div><h2>{tl ? 'Kalagayan ng Tubig' : 'Overall Water Condition'}</h2><strong>{overall}</strong>{coverage && <small>{coverage}</small>}</div>
+        <div>
+          <h2>{tl ? 'Kalagayan ng Tubig' : 'Overall Water Condition'}</h2><strong>{overall}</strong>
+          {coverage && <small>{coverage}</small>}
+          {turbidityExcluded && <small className="block">{tl ? 'Hindi kasama ang labo sa kondisyon ng tubig' : 'Overall status excludes turbidity'}</small>}
+        </div>
       </div>
       {suitabilityParameters.map(key => {
         const info = monitorLabels[key];
@@ -1553,7 +1558,7 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
               : <span className="dashboard-metric-neutral">{output === '\u2014'
                 ? (tl ? 'Walang valid na sukat' : 'No valid reading') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
           {isTurbidity && value !== null && <span className="dashboard-metric-neutral">
-            {uncalibratedTurbidityLabel(tl)} · {freshness}
+            {unverifiedTurbidityLabel(tl)} · {freshness}
           </span>}
         </article>;
       })}

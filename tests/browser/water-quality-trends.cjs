@@ -87,8 +87,8 @@ async function main() {
     await trend.locator('.dashboard-trend-picked').getByText(/°C/).waitFor();
     await trend.getByText('View readings', { exact: true }).click();
     const rows = trend.getByRole('table');
-    await text(rows, '~60.65 NTU · Warning · Uncalibrated');
-    await text(rows, '~36.00 NTU · Safe · Uncalibrated');
+    await text(rows, '~60.65 NTU · Warning · NTU not verified');
+    await text(rows, '~36.00 NTU · Safe · NTU not verified');
     const ph = trend.getByRole('button', { name: 'pH', exact: true });
     await ph.click();
     assert.equal(await ph.getAttribute('aria-pressed'), 'false');
@@ -108,13 +108,16 @@ async function main() {
     const partialTurbidity = page.getByRole('article', { name: 'Turbidity' });
     await text(partialTurbidity, '~110.00 NTU');
     await text(partialTurbidity, 'Critical');
-    await text(partialTurbidity, 'Uncalibrated · Live');
-    assert.notEqual(await page.locator('.dashboard-condition').getAttribute('data-tone'), 'critical');
+    await text(partialTurbidity, 'NTU not verified · Live');
+    const overall = page.locator('.dashboard-condition');
+    await text(overall, '3/4 readings available');
+    await text(overall, 'Overall status excludes turbidity');
+    assert.notEqual(await overall.getAttribute('data-tone'), 'critical');
     await analyze.click();
     await text(fish, 'Preliminary match');
     await fish.getByText(/2\/4 parameters used · Missing: Dissolved Oxygen ·/).waitFor();
     await text(fish, '~110.00 NTU');
-    await text(fish, 'Critical · Uncalibrated');
+    await text(fish, 'Critical · NTU not verified');
     await text(fish, 'Not scored');
     assert.ok(await fish.getByRole('progressbar').count() >= 2);
     await page.waitForFunction(() => [...document.querySelectorAll('.dashboard-fish-list img')].every(img => img.complete && img.naturalWidth > 0));
@@ -122,7 +125,7 @@ async function main() {
     fixture = 'full';
     await go();
     const turbidity = page.getByRole('article', { name: 'Turbidity' });
-    await text(turbidity, 'Uncalibrated · Live');
+    await text(turbidity, 'NTU not verified · Live');
     await text(turbidity, 'Safe');
     await analyze.click();
     await text(fish, 'Preliminary match');
@@ -130,6 +133,9 @@ async function main() {
     await text(fish, '~30.00 NTU');
     fixture = 'critical';
     await go();
+    await text(overall, '4/4 readings available');
+    await text(overall, 'Overall status excludes turbidity');
+    assert.equal(await overall.getAttribute('data-tone'), 'critical');
     await text(fish, 'No recommendation');
     await text(fish, 'Confirmed critical: Dissolved Oxygen');
     await analyze.click();
@@ -140,13 +146,14 @@ async function main() {
       await go();
       await text(turbidity, `~${ntu.toFixed(2)} NTU`);
       await text(turbidity, status);
-      assert.equal(await page.locator('.dashboard-condition').getAttribute('data-tone'), 'safe');
+      await text(overall, '4/4 readings available');
+      assert.equal(await overall.getAttribute('data-tone'), 'safe');
       await trend.getByText('View readings', { exact: true }).click();
-      await text(trend.getByRole('table'), `~${ntu.toFixed(2)} NTU · ${status} · Uncalibrated`);
+      await text(trend.getByRole('table'), `~${ntu.toFixed(2)} NTU · ${status} · NTU not verified`);
       await analyze.click();
       await fish.getByText(/3\/4 parameters used/).waitFor();
       await text(fish, `~${ntu.toFixed(2)} NTU`);
-      await text(fish, `${status} · Uncalibrated`);
+      await text(fish, `${status} · NTU not verified`);
       await text(fish, 'Not scored');
     }
     fixture = 'out-of-range';
@@ -168,7 +175,7 @@ async function main() {
         const visible = await phone.locator('body').innerText();
         throw new Error(`Mobile ${width}px: ${error.message}\nPage errors: ${errors.join('; ')}\n${visible.slice(0, 300)}`);
       });
-      await mobileTurbidity.getByText(/^Uncalibrated · (Live|Stale)$/).waitFor();
+      await mobileTurbidity.getByText(/^NTU not verified · (Live|Stale)$/).waitFor();
       if (observed) await text(mobileTurbidity, 'Warning');
       assert.doesNotMatch(await mobileTurbidity.innerText(), /reference|estimated|provisional/i);
       assert.equal(await mobileTrend.getByText(/No calibrated/).count(), 0);
@@ -189,13 +196,13 @@ async function main() {
       assert.equal(spans.length, 4);
       assert.ok(spans.slice(1).every(([min], index) => spans[index][1] < min), JSON.stringify(spans));
       await phone.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
-      await text(mobileTrend.locator('.dashboard-trend-picked'), '~60.65 NTU · Warning · Uncalibrated');
+      await text(mobileTrend.locator('.dashboard-trend-picked'), '~60.65 NTU · Warning · NTU not verified');
       for (const name of ['pH', 'Dissolved Oxygen (mg/L)', 'Temperature (°C)']) {
         const toggle = mobileTrend.getByRole('button', { name, exact: true });
         await toggle.tap();
         assert.equal(await toggle.getAttribute('aria-pressed'), 'false', name);
       }
-      await text(mobileTrend, 'Uncalibrated turbidity NTU');
+      await text(mobileTrend, 'NTU not verified');
       const dashedTrace = svg.locator('.recharts-line-curve[stroke-dasharray="5 3"]').first();
       await dashedTrace.waitFor({ state: 'attached' });
       assert.ok(await dashedTrace.evaluate(path => path.getTotalLength() > 0));

@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, TrendingUp } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis, usePlotArea, useXAxisInverseDataSnapScale } from 'recharts';
 import { filterTrendReadings, makeTrendSeries, trendParameters, trendRanges, type TrendParameter, type TrendRange, type TrendReading } from '../lib/sensorTrends';
-import { sensorTurbidityText } from '../lib/turbidityOutput';
+import { sensorTurbidityText, unverifiedTurbidityLabel } from '../lib/turbidityOutput';
 
 type Lang = 'en' | 'tl';
 type Point = ReturnType<typeof makeTrendSeries>['rows'][number];
@@ -169,7 +169,7 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
     <div className="dashboard-trend-caption">
       <span>{tl ? `${rows.length} sample · PHT` : `${rows.length} samples · PHT`}{plotted.length > 1 && (tl ? ' · Magkakahiwalay na scale' : ' · Independent scales')}</span>
       {sampleRange && <span>{tl ? 'Oras ng mga sample' : 'Sample timestamps'}: {sampleRange} (PHT)</span>}
-      {plotted.includes('turbidity') && <span>{tl ? 'Hindi calibrated ang NTU ng labo' : 'Uncalibrated turbidity NTU'}</span>}
+      {plotted.includes('turbidity') && <span>{unverifiedTurbidityLabel(tl)}</span>}
       {deviceMessage && <span>{deviceMessage}</span>}
       {readings.length >= 60 && <span>{tl ? 'Hanggang 60 pinakahuling tala.' : 'Up to 60 recent samples.'}</span>}
       {untimedIds.length > 0 && <span>{tl ? `${untimedIds.length} sample na walang tiyak na oras` : `${untimedIds.length} untimed samples omitted`}</span>}
