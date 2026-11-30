@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Download } from 'lucide-react';
-import { sensorTurbidityText, sensorTurbidityDisplay } from '../lib/turbidityOutput';
+import { approximateTurbidityNote, sensorTurbidityText, sensorTurbidityDisplay } from '../lib/turbidityOutput';
 import { AdminBadge, AdminLoad, AdminRefresh, AdminTable, adminTime, exportAdminCsv, useAdminResource } from './AdminControls';
 
 type Entry = Record<string, unknown>;
@@ -26,7 +26,7 @@ const telemetryTurbidity = (row: Entry) => {
 
 const telemetry: Report = {
   label: 'ESP32 uploads', url: '/api/admin/telemetry', result: 'readings',
-  note: 'Latest 250 stored uploads. Fishpen is shown only when recorded at upload.',
+  note: `Latest 250 stored uploads. Fishpen is shown only when recorded at upload. ${approximateTurbidityNote()}`,
   fields: [text('Telemetry ID', 'id'), time('Sample time', 'sampled_at'), time('Upload time', 'recorded_at'), { label: 'Device', cell: device }, text('Farmer at upload', 'owner_name'), text('Fishpen at upload', 'fishpen_at_upload'),
     text('pH', 'ph'), text('Temp (\u00b0C)', 'temperature_c'), text('DO (mg/L)', 'dissolved_oxygen'),
     { label: 'Turbidity', cell: telemetryTurbidity },

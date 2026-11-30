@@ -1,14 +1,14 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { ArrowLeft, Plus, Download, Fish, CalendarDays, Scale, HeartPulse, ChevronRight, History, UsersRound, Banknote, CircleCheck, Package, AlertTriangle } from 'lucide-react';
 import type { HarvestBatch } from '../App';
-import { daysUntilHarvest, harvestStock } from '../lib/harvest';
+import { daysUntilHarvest, harvestCountMax, harvestStock, harvestStockKgMax, type StockingMethod } from '../lib/harvest';
 import { FishKillGuide } from './FishKillGuide';
 
-export type GroupForm = { notes: string; sensorDeviceId: string; species: string; fishpenName: string; targetWeightG: string; reminderSms: boolean; stockingDate: string; stockedCount: string; targetHarvestDate: string; actualHarvestDate: string; harvestedKg: string; sellingPrice: string };
+export type GroupForm = { notes: string; sensorDeviceId: string; species: string; fishpenName: string; targetWeightG: string; reminderSms: boolean; stockingDate: string; stockingMethod: StockingMethod; stockedCount: string; stockedWeightKg: string; targetHarvestDate: string; actualHarvestDate: string; harvestedKg: string; sellingPrice: string };
 export type HarvestAction = 'batch' | 'harvest' | 'mortality';
 export type SavedHarvest = { groupId: number; group: string; date: string; kg: number; complete: boolean; count: number | null; remaining: number | null };
 type EventForm = { harvestType: string; harvestDate: string; fishCount: string; weightKg: string; pricePerKg: string; notes: string };
-type DeathForm = { mortalityDate: string; deadCount: string; notes: string };
+type DeathForm = { mortalityDate: string; deadCount: string; deadWeightKg: string; notes: string };
 type Assignment = { id: number; name: string; deviceId: number | null } | null;
 type Props = {
   lang: 'en' | 'tl'; today: string; assignment: Assignment; records: HarvestBatch[]; filtered: HarvestBatch[];
@@ -39,17 +39,35 @@ export function HarvestWorkspace(p: Props) {
   const upcoming = [...active].filter(row => daysUntilHarvest(row.targetHarvestDate, p.today) <= 7).sort((a, b) => a.targetHarvestDate.localeCompare(b.targetHarvestDate));
   const selected = p.records.find(row => row.id === p.selectedId);
   const details = p.records.find(row => row.id === detailsId);
-  const stock = (row: HarvestBatch) => harvestStock(row.stockedCount, row.mortalities, row.harvestEvents);
+  const stock = (row: HarvestBatch) => harvestStock(row.stockedCount, row.mortalities, row.harvestEvents, !!row.actualHarvestDate);
   const selectedStock = selected && stock(selected);
-  const counts = (row: HarvestBatch) => {
+  const remaining = selectedStock?.remaining ?? null;
+  const selectedByWeight = selected?.stockedCount === null;
+  const editing = p.records.find(row => row.id === p.editingId);
+  const methodLocked = !!(editing && (editing.actualHarvestDate || editing.harvestEvents.length || editing.mortalities.length || editing.samples.length));
+  const rate = new Intl.NumberFormat(tl ? 'fil-PH' : 'en-PH', { maximumFractionDigits: 1 });
+  const summaries = (row: HarvestBatch) => {
     const balance = stock(row);
     const unknown = balance.uncounted > 0 || (!!row.actualHarvestDate && !row.harvestEvents.length);
+    if (balance.stocked === null || balance.remaining === null) {
+      const harvestedKg = row.harvestEvents.length ? row.harvestEvents.reduce((sum, event) => sum + Math.round(Number(event.weightKg) * 100), 0) / 100
+        : row.harvestedKg;
+      return <span className="harvest-stock-summary">
+        <span>{t('Stocked', 'Inilagay')}: <strong>{row.stockedWeightKg == null ? 'N/A' : `${row.stockedWeightKg.toLocaleString()} kg`}</strong></span>
+        <span>{t('Harvested', 'Inani')}: <strong>{harvestedKg == null ? '—' : `${harvestedKg.toLocaleString()} kg`}</strong></span>
+        {balance.deadWeightKg !== null && <span>{t('Recorded deaths', 'Naitalang namatay')}: <strong>{balance.deadWeightKg.toLocaleString()} kg</strong></span>}
+        {balance.dead > 0 && <span>{t('Counted deaths', 'Nabilang na namatay')}: <strong>{balance.dead.toLocaleString()} pcs</strong></span>}
+        <span>{t('Survival rate', 'Porsiyento ng nabuhay')}: <strong>N/A</strong></span>
+        {row.actualHarvestDate && <span>{t('Closed', 'Sarado na')}</span>}
+      </span>;
+    }
     return <span className="harvest-stock-summary">
-      <span>{t('Stocked', 'Inilagay')}: <strong>{balance.stocked.toLocaleString()}</strong></span>
+      <span>{t('Stocked', 'Inilagay')}: <strong>{balance.stocked.toLocaleString()} pcs</strong></span>
       <span>{t('Harvested', 'Inani')}: <strong>{unknown ? `${balance.harvested.toLocaleString()}+` : balance.harvested.toLocaleString()}</strong></span>
       <span>{t('Deaths', 'Namatay')}: <strong>{balance.dead.toLocaleString()}</strong></span>
       {row.actualHarvestDate ? <span>{t('Closed', 'Sarado na')}</span>
         : <span>{t('Remaining', 'Natitira')}: <strong>{unknown ? `${t('up to', 'hanggang')} ` : ''}{balance.remaining.toLocaleString()}</strong></span>}
+      <span>{t('Survival rate (from records)', 'Porsiyento ng nabuhay ayon sa tala')}: <strong>{balance.survival === null ? 'N/A' : `${rate.format(balance.survival)}%`}</strong></span>
       {unknown && <span className="harvest-uncounted">{t('Count not recorded for some harvests', 'May aning walang nakatalang bilang')}</span>}
     </span>;
   };
@@ -71,18 +89,21 @@ export function HarvestWorkspace(p: Props) {
       : t('Back to Harvest', 'Bumalik sa Pag-aani');
   const complete = p.action === 'harvest' && p.eventForm.harvestType === 'complete';
   const entered = Number(p.action === 'harvest' ? p.eventForm.fishCount : p.mortalityForm.deadCount);
-  const validCount = selectedStock && Number.isSafeInteger(entered) && entered > 0 && entered <= selectedStock.remaining;
+  const validCount = Number.isSafeInteger(entered) && entered > 0 && (remaining === null || entered <= remaining);
   useEffect(() => { window.scrollTo(0, 0); }, [p.showForm, p.savedHarvest, history, detailsId]);
   useEffect(() => { if (!p.showForm) setSuddenDeaths(false); }, [p.showForm]);
   const overview = !p.showForm && !history && !details && !p.savedHarvest;
   const info = {
     batch: { Icon: Package, label: t('Fish Group', 'Grupo ng Isda'), text: t('Create a fish group for fish stocked together. The planned harvest date is your schedule, not a growth prediction.', 'Gumawa ng grupo para sa mga isdang sabay inilagay. Plano mo ang petsa ng ani, hindi hula ng paglaki.') },
     harvest: { Icon: Scale, label: t('Harvest Type', 'Uri ng Pag-aani'), text: t('Record a partial harvest to keep the group active, or a complete harvest to close the group.', 'Itala ang bahagyang ani para manatiling aktibo ang grupo, o kumpletong ani para isara ito.') },
-    mortality: { Icon: AlertTriangle, label: t('Fish Deaths', 'Namatay na Isda'), text: t('Record the actual number of dead fish. For a sudden fish kill, open the LLDA response guide using the checkbox.', 'Itala ang aktuwal na bilang ng namatay. Kung biglaan at marami, gamitin ang checkbox para buksan ang gabay ng LLDA.') },
+    mortality: { Icon: AlertTriangle, label: t('Fish Deaths', 'Namatay na Isda'), text: selectedByWeight
+      ? t('Enter the actual weight, count, or both. For a sudden fish kill, see the LLDA response guide.', 'Ilagay ang aktuwal na timbang, bilang, o pareho. Kung biglaan at marami, basahin ang gabay ng LLDA.')
+      : t('Record the actual number of dead fish. For a sudden fish kill, see the LLDA response guide.', 'Itala ang aktuwal na bilang ng namatay. Kung biglaan at marami, basahin ang gabay ng LLDA.') },
   }[p.action];
   const savedRows = details ? [
     ...details.samples.map(row => ({ id: `s${row.id}`, day: row.sampledAt, type: t('Measurement', 'Pagtimbang'), note: `${row.sampleSize} ${t('fish weighed', 'isdang tinimbang')}`, value: `${row.averageWeightG} g` })),
-    ...details.mortalities.map(row => ({ id: `m${row.id}`, day: row.mortalityDate, type: t('Fish Deaths', 'Namatay na Isda'), note: row.notes, value: `${row.deadCount} ${t('fish', 'isda')}` })),
+    ...details.mortalities.map(row => ({ id: `m${row.id}`, day: row.mortalityDate, type: t('Fish Deaths', 'Namatay na Isda'), note: row.notes,
+      value: [row.deadCount == null ? '' : `${row.deadCount} ${t('fish', 'isda')}`, row.deadWeightKg == null ? '' : `${row.deadWeightKg} kg`].filter(Boolean).join(' · ') || '—' })),
     ...details.harvestEvents.map(row => ({ id: `h${row.id}`, day: row.harvestDate, type: t('Harvest', 'Ani'), note: `${row.harvestType === 'complete' ? t('Complete harvest', 'Tapos na ani') : t('Partial harvest', 'Bahagyang ani')} · ${row.fishCount != null ? `${row.fishCount} ${t('fish', 'isda')}` : t('Count not recorded', 'Walang nakatalang bilang')}`, value: `${row.weightKg} kg` })),
     ...(details.actualHarvestDate && !details.harvestEvents.length ? [{ id: 'legacy-harvest', day: details.actualHarvestDate, type: t('Complete harvest', 'Tapos na ani'), note: t('Count not recorded', 'Walang nakatalang bilang'), value: details.harvestedKg == null ? '—' : `${details.harvestedKg} kg` }] : []),
   ].sort((a, b) => b.day.localeCompare(a.day)) : [];
@@ -119,30 +140,48 @@ export function HarvestWorkspace(p: Props) {
     </section> : p.showForm ? <div className="harvest-form-layout"><form className="harvest-entry" onSubmit={e => { e.preventDefault(); p.action === 'batch' ? p.onSave() : p.onSubmit(); }}>
       <fieldset disabled={p.busy || !p.assignment || p.loading || (p.action !== 'batch' && !!p.loadError)} className="space-y-5 disabled:opacity-60"><div className="grid gap-5 sm:grid-cols-2">
       {p.action === 'batch' ? <>
-        <label>{t('Kind of fish', 'Uri ng isda')}<select required className={control} value={p.form.species} onChange={e => p.setForm({ ...p.form, species: e.target.value })}>{[...new Set([...p.species, p.form.species])].map(name => <option key={name}>{name}</option>)}</select></label>
+        <label className="sm:col-span-2">{t('Kind of fish', 'Uri ng isda')}<select required className={control} value={p.form.species} onChange={e => p.setForm({ ...p.form, species: e.target.value })}>{[...new Set([...p.species, p.form.species])].map(name => <option key={name}>{name}</option>)}</select></label>
+        <fieldset className="sm:col-span-2">
+          <legend className="font-semibold">{t('Stocking method', 'Paraan ng paglalagay ng isda')}</legend>
+          <div className="mt-1 flex flex-wrap gap-x-6">
+            {(['quantity', 'weight'] as const).map(method => <label key={method} className="flex min-h-11 items-center gap-2">
+              <input type="radio" name="stocking-method" value={method} className="h-4 w-4 shrink-0 accent-teal-700" disabled={methodLocked} checked={p.form.stockingMethod === method}
+                onChange={() => p.setForm(previous => ({ ...previous, stockingMethod: method, stockedCount: '', stockedWeightKg: '' }))} />
+              {method === 'quantity' ? t('By Quantity (pcs)', 'Ayon sa bilang (pcs)') : t('By Weight (kg)', 'Ayon sa timbang (kg)')}
+            </label>)}
+          </div>
+        </fieldset>
+        {p.form.stockingMethod === 'weight'
+          ? <label className="sm:col-span-2">{t('Total weight of fish stocked (kg)', 'Kabuuang timbang ng inilagay na isda (kg)')}<input required type="number" inputMode="decimal" min="0.001" step="0.001" max={harvestStockKgMax} className={control} value={p.form.stockedWeightKg} onChange={e => p.setForm({ ...p.form, stockedWeightKg: e.target.value })}/></label>
+          : <label className="sm:col-span-2">{t('Number of fish stocked', 'Bilang ng inilagay na isda')}<input required type="number" inputMode="numeric" min="1" step="1" max={harvestCountMax} className={control} value={p.form.stockedCount} onChange={e => p.setForm({ ...p.form, stockedCount: e.target.value })}/></label>}
         <label>{t('Date fish were stocked', 'Petsa ng paglalagay ng isda')}<input required type="date" className={control} value={p.form.stockingDate} onChange={e => p.setForm({ ...p.form, stockingDate: e.target.value })}/></label>
-        <label>{t('Number of fish stocked', 'Bilang ng inilagay na isda')}<input required type="number" min="1" step="1" className={control} value={p.form.stockedCount} onChange={e => p.setForm({ ...p.form, stockedCount: e.target.value })}/></label>
         <label>{t('Your planned harvest date', 'Planong petsa ng pag-aani')}<input required type="date" min={p.form.stockingDate} className={control} value={p.form.targetHarvestDate} onChange={e => p.setForm({ ...p.form, targetHarvestDate: e.target.value })}/></label>
       </> : <>
-        <label>{t('Which fish group?', 'Aling grupo ng isda?')}<select required className={control} value={p.selectedId || ''} onChange={e => p.setSelectedId(Number(e.target.value) || null)}><option value="">{t('Choose your fish group', 'Piliin ang grupo ng isda')}</option>{active.map(row => <option key={row.id} value={row.id}>{row.species} · #{row.id} · {stock(row).remaining.toLocaleString()} {t('on record', 'sa tala')}</option>)}</select></label>
-        {selectedStock && <div className="harvest-stock-preview sm:col-span-2" role="group" aria-label={t('Stock balance', 'Bilang ng natitira')}>
+        <label>{t('Which fish group?', 'Aling grupo ng isda?')}<select required className={control} value={p.selectedId || ''} onChange={e => { p.setSelectedId(Number(e.target.value) || null); p.setMortalityForm(previous => ({ ...previous, deadWeightKg: '' })); }}><option value="">{t('Choose your fish group', 'Piliin ang grupo ng isda')}</option>{active.map(row => {
+          const count = stock(row).remaining;
+          return <option key={row.id} value={row.id}>{row.species} · #{row.id} · {count === null
+            ? `${row.stockedWeightKg?.toLocaleString() ?? '—'} kg ${t('stocked', 'ang inilagay')}`
+            : `${count.toLocaleString()} ${t('on record', 'sa tala')}`}</option>;
+        })}</select></label>
+        {selectedStock && remaining !== null && <div className="harvest-stock-preview sm:col-span-2" role="group" aria-label={t('Stock balance', 'Bilang ng natitira')}>
           <dl>
-            <div><dt>{t('Available from records', 'Natitira sa tala')}</dt><dd>{selectedStock.uncounted ? `${t('Up to', 'Hanggang')} ` : ''}{selectedStock.remaining.toLocaleString()}</dd></div>
+            <div><dt>{t('Available from records', 'Natitira sa tala')}</dt><dd>{selectedStock.uncounted ? `${t('Up to', 'Hanggang')} ` : ''}{remaining.toLocaleString()}</dd></div>
             <div><dt>{p.action === 'harvest' ? t('Fish to harvest', 'Isdang aanihin') : t('Deaths to record', 'Itatalang namatay')}</dt><dd>{validCount ? entered.toLocaleString() : '—'}</dd></div>
             <div><dt>{t('Remaining after save', 'Matitira pagkatapos i-save')}</dt><dd>{complete ? t('Group will close', 'Magsasara ang grupo')
-              : validCount ? `${selectedStock.uncounted ? `${t('Up to', 'Hanggang')} ` : ''}${(selectedStock.remaining - entered).toLocaleString()}` : '—'}</dd></div>
+              : validCount ? `${selectedStock.uncounted ? `${t('Up to', 'Hanggang')} ` : ''}${(remaining - entered).toLocaleString()}` : '—'}</dd></div>
           </dl>
           {selectedStock.uncounted > 0 && <p>{t('Count not recorded for some previous harvests.', 'May dating ani na walang nakatalang bilang.')}</p>}
         </div>}
         {p.action === 'harvest' ? <>
           <label>{t('Harvest date', 'Petsa ng pag-aani')}<input required type="date" max={p.today} min={selected?.stockingDate} className={control} value={p.eventForm.harvestDate} onChange={e => p.setEventForm({ ...p.eventForm, harvestDate: e.target.value })}/></label>
           <label>{t('Harvested weight (kg)', 'Timbang ng ani (kg)')}<input required type="number" min="0.01" step="any" className={control} value={p.eventForm.weightKg} onChange={e => p.setEventForm({ ...p.eventForm, weightKg: e.target.value })}/></label>
-          <label>{t('Number of fish harvested', 'Bilang ng inaning isda')}{complete && t(' (optional)', ' (opsyonal)')}
-            <input required={!complete} type="number" inputMode="numeric" min="1" step="1" max={selectedStock?.remaining} className={control} value={p.eventForm.fishCount} onChange={e => p.setEventForm({ ...p.eventForm, fishCount: e.target.value })}/></label>
+          <label>{t('Number of fish harvested', 'Bilang ng inaning isda')}{(complete || selectedByWeight) && t(' (optional)', ' (opsyonal)')}
+            <input required={!complete && !selectedByWeight} type="number" inputMode="numeric" min="1" step="1" max={remaining ?? harvestCountMax} className={control} value={p.eventForm.fishCount} onChange={e => p.setEventForm({ ...p.eventForm, fishCount: e.target.value })}/></label>
           <label className="sm:col-span-2">{t('Are you finishing this fish group?', 'Tapos na ba ang pag-aani sa grupong ito?')}<select className={control} value={p.eventForm.harvestType} onChange={e => p.setEventForm({ ...p.eventForm, harvestType: e.target.value })}><option value="partial">{t('No — harvesting some fish only', 'Hindi — bahagi lang ang inani')}</option><option value="complete">{t('Yes — finish this fish group', 'Oo — tapusin ang grupong ito')}</option></select><span className="mt-2 block text-sm font-normal text-slate-600">{t('Partial harvest keeps the group active. Completing it requires confirmation.', 'Aktibo pa rin ang grupo kung bahagi lang ang inani. Kailangan ng kumpirmasyon bago tapusin.')}</span></label>
         </> : <>
           <label>{t('Date fish died', 'Petsa ng pagkamatay')}<input required type="date" min={selected?.stockingDate} max={p.today} className={control} value={p.mortalityForm.mortalityDate} onChange={e => p.setMortalityForm({ ...p.mortalityForm, mortalityDate: e.target.value })}/></label>
-          <label>{t('Number of dead fish', 'Bilang ng namatay na isda')}<input required type="number" inputMode="numeric" min="1" step="1" max={selectedStock?.remaining} className={control} value={p.mortalityForm.deadCount} onChange={e => p.setMortalityForm({ ...p.mortalityForm, deadCount: e.target.value })}/></label>
+          {selectedByWeight && <label>{t('Weight of dead fish (kg)', 'Timbang ng namatay na isda (kg)')}<input required={!p.mortalityForm.deadCount} type="number" inputMode="decimal" min="0.001" step="0.001" max={harvestStockKgMax} className={control} value={p.mortalityForm.deadWeightKg} onChange={e => p.setMortalityForm({ ...p.mortalityForm, deadWeightKg: e.target.value })}/></label>}
+          <label>{t('Number of dead fish', 'Bilang ng namatay na isda')}<input required={!selectedByWeight} type="number" inputMode="numeric" min="1" step="1" max={remaining ?? harvestCountMax} className={control} value={p.mortalityForm.deadCount} onChange={e => p.setMortalityForm({ ...p.mortalityForm, deadCount: e.target.value })}/></label>
           <div className="sm:col-span-2"><label className="flex min-h-11 items-center gap-3 font-semibold"><input type="checkbox" className="h-5 w-5 shrink-0 accent-amber-700" checked={suddenDeaths} onChange={e => setSuddenDeaths(e.target.checked)}/>{t('Many fish died suddenly', 'Biglang maraming namatay na isda')}</label>{suddenDeaths && <details className="refine-disclosure"><summary>{t('LLDA fish-kill response guide', 'Gabay ng LLDA sa fish kill')}</summary><FishKillGuide lang={p.lang}/></details>}</div>
         </>}
       </>}
@@ -158,7 +197,7 @@ export function HarvestWorkspace(p: Props) {
       </> : notes(p.mortalityForm.notes, value => p.setMortalityForm({ ...p.mortalityForm, notes: value }))) }
       <div className="harvest-form-actions"><button type="button" className="soft-button" onClick={back}>{t('Cancel', 'Kanselahin')}</button><button type="submit" className="primary-button" disabled={p.busy || (p.action !== 'batch' && !selected)}>{p.busy ? t('Saving…', 'Sine-save…') : p.action === 'batch' ? t('Save Fish Group', 'I-save ang Grupo') : t('Save Record', 'I-save ang Tala')}</button></div>
       </fieldset>
-    </form><aside className={`harvest-form-note ${p.action === 'mortality' ? 'harvest-form-warning' : ''}`}><h2><info.Icon size={19} aria-hidden="true" />{info.label}</h2><p className="mt-2 text-sm">{info.text}</p></aside></div> : details ? <section className="space-y-4"><div className="card flex flex-wrap items-center justify-between gap-4 p-4"><h2 className="text-lg font-bold">{details.species} #{details.id}</h2><div className="text-sm"><p>{t('Stocked', 'Inilagay')}: {date(details.stockingDate)}</p><p>{t('Planned harvest', 'Planong ani')}: {date(details.targetHarvestDate)}</p></div>{counts(details)}<div className="flex flex-wrap gap-2"><button className="soft-button" disabled={!p.assignment} onClick={() => p.onEdit(details)}>{t('Edit fish group', 'Baguhin ang tala')}</button><button className="soft-button text-red-700" disabled={!p.assignment} onClick={() => p.onRemove(details.id)}>{t('Delete fish group', 'Burahin ang grupo')}</button></div></div><p className="text-sm text-slate-600">{t('Based only on recorded deaths and harvested fish counts. Missing fish are not assumed dead.', 'Batay lamang sa naitalang namatay at inaning bilang. Hindi awtomatikong patay ang nawawalang isda.')}</p>
+    </form><aside className={`harvest-form-note ${p.action === 'mortality' ? 'harvest-form-warning' : ''}`}><h2><info.Icon size={19} aria-hidden="true" />{info.label}</h2><p className="mt-2 text-sm">{info.text}</p></aside></div> : details ? <section className="space-y-4"><div className="card flex flex-wrap items-center justify-between gap-4 p-4"><h2 className="text-lg font-bold">{details.species} #{details.id}</h2><div className="text-sm"><p>{t('Stocked', 'Inilagay')}: {date(details.stockingDate)}</p><p>{t('Planned harvest', 'Planong ani')}: {date(details.targetHarvestDate)}</p></div>{summaries(details)}<div className="flex flex-wrap gap-2"><button className="soft-button" disabled={!p.assignment} onClick={() => p.onEdit(details)}>{t('Edit fish group', 'Baguhin ang tala')}</button><button className="soft-button text-red-700" disabled={!p.assignment} onClick={() => p.onRemove(details.id)}>{t('Delete fish group', 'Burahin ang grupo')}</button></div></div><p className="text-sm text-slate-600">{details.stockedCount === null ? t('Stocking weight is the starting weight, not an estimate of what remains.', 'Panimulang timbang ang nakatala, hindi tantiya ng natitirang isda.') : t('Based only on recorded deaths and harvested fish counts. Missing fish are not assumed dead.', 'Batay lamang sa naitalang namatay at inaning bilang. Hindi awtomatikong patay ang nawawalang isda.')}</p>
       <h2 className="text-lg font-bold">{t('Saved Records', 'Mga Naitalang Datos')}</h2>
       {savedRows.length === 0 ? <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600">{t('No records for this group yet.', 'Wala pang tala para sa grupong ito.')}</p> : <>
       <ul className="grid gap-2 sm:hidden">{savedRows.map(row => <li key={row.id} className="card p-3"><div className="flex flex-wrap justify-between gap-x-3"><strong>{row.type}</strong><span className="font-semibold text-teal-800">{row.value}</span></div><p className="text-sm text-slate-600">{date(row.day)}</p>{row.note && <p className="mt-1 text-sm">{row.note}</p>}</li>)}</ul>
@@ -170,7 +209,7 @@ export function HarvestWorkspace(p: Props) {
           </tbody>
         </table>
       </div></>}
-    </section> : history ? <section className="space-y-4"><div className="flex flex-wrap justify-between gap-3"><p>{p.records.filter(row => row.actualHarvestDate).length} {t('completed fish groups', 'natapos na grupo')}</p><button className="soft-button" onClick={p.onExport} disabled={!p.filtered.length}><Download size={17}/>{t('Export CSV', 'I-export ang CSV')}</button></div><details className="harvest-optional"><summary>{t('Filter records', 'Salain ang mga tala')}</summary><div className="mt-4 grid gap-4 sm:grid-cols-3"><label>{t('Fishpen (including old records)', 'Fishpen (kasama ang dating tala)')}<input className={control} value={p.penFilter} onChange={e => p.setPenFilter(e.target.value)}/></label><label>{t('Kind of fish', 'Uri ng isda')}<select className={control} value={p.speciesFilter} onChange={e => p.setSpeciesFilter(e.target.value)}><option value="">{t('All fish', 'Lahat ng isda')}</option>{[...new Set(p.records.map(row => row.species))].map(name => <option key={name}>{name}</option>)}</select></label><label>{t('Planned harvest from', 'Planong ani mula')}<input type="date" className={control} value={p.dateFilter} onChange={e => p.setDateFilter(e.target.value)}/></label></div></details>{p.filtered.map(row => <button key={row.id} className="harvest-group-row" onClick={() => setDetailsId(row.id)}><span><strong>{row.species} · #{row.id}</strong><span className="block text-sm">{row.fishpenName} · {date(row.targetHarvestDate)}</span>{counts(row)}</span><span>{row.actualHarvestDate ? t('Completed', 'Tapos na') : t('Active', 'Aktibo')}</span><ChevronRight size={18}/></button>)}{!p.filtered.length && <p>{t('No records match these filters.', 'Walang tumugmang tala sa mga filter.')}</p>}</section> : <>
+    </section> : history ? <section className="space-y-4"><div className="flex flex-wrap justify-between gap-3"><p>{p.records.filter(row => row.actualHarvestDate).length} {t('completed fish groups', 'natapos na grupo')}</p><button className="soft-button" onClick={p.onExport} disabled={!p.filtered.length}><Download size={17}/>{t('Export CSV', 'I-export ang CSV')}</button></div><details className="harvest-optional"><summary>{t('Filter records', 'Salain ang mga tala')}</summary><div className="mt-4 grid gap-4 sm:grid-cols-3"><label>{t('Fishpen (including old records)', 'Fishpen (kasama ang dating tala)')}<input className={control} value={p.penFilter} onChange={e => p.setPenFilter(e.target.value)}/></label><label>{t('Kind of fish', 'Uri ng isda')}<select className={control} value={p.speciesFilter} onChange={e => p.setSpeciesFilter(e.target.value)}><option value="">{t('All fish', 'Lahat ng isda')}</option>{[...new Set(p.records.map(row => row.species))].map(name => <option key={name}>{name}</option>)}</select></label><label>{t('Planned harvest from', 'Planong ani mula')}<input type="date" className={control} value={p.dateFilter} onChange={e => p.setDateFilter(e.target.value)}/></label></div></details>{p.filtered.map(row => <button key={row.id} className="harvest-group-row" onClick={() => setDetailsId(row.id)}><span><strong>{row.species} · #{row.id}</strong><span className="block text-sm">{row.fishpenName} · {date(row.targetHarvestDate)}</span>{summaries(row)}</span><span>{row.actualHarvestDate ? t('Completed', 'Tapos na') : t('Active', 'Aktibo')}</span><ChevronRight size={18}/></button>)}{!p.filtered.length && <p>{t('No records match these filters.', 'Walang tumugmang tala sa mga filter.')}</p>}</section> : <>
       <section className="harvest-overview"><dl className="harvest-metrics">{metrics.map(({ Icon, label, value }) => <div key={label}><Icon size={25} aria-hidden="true" /><dt>{label}</dt><dd>{p.loading || (p.loadError && !p.records.length) ? '—' : value}</dd></div>)}</dl><p className="mt-3 text-sm text-slate-600">{t('Upcoming: next 7 days. Sales reflect recorded prices, before expenses.', 'Paparating: sa loob ng 7 araw. Batay sa naitalang presyo ang benta, hindi pa bawas ang gastos.')}</p></section>
       <section className="harvest-quick-actions" aria-label={t('Harvest actions', 'Mga gawain sa pag-aani')}>{([{ key: 'harvest', icon: Scale }, { key: 'mortality', icon: HeartPulse }] as const).map(({key, icon: Icon}) => <button key={key} disabled={p.loading || !!p.loadError || !p.assignment || !active.length} onClick={() => p.onAction(key)}><Icon size={19}/><span>{title[key]}</span></button>)}<button onClick={() => { setHistory(true); setFinishedOnly(false); }}><History size={19}/><span>{t('View Records', 'Tingnan ang mga Tala')}</span></button></section>
       <details className="rounded-md border border-amber-200 bg-white p-4"><summary className="min-h-11 cursor-pointer py-2 font-semibold text-amber-900">{t('Sudden fish deaths? View LLDA response guide', 'Biglaang fish kill? Tingnan ang gabay ng LLDA')}</summary><div className="mt-3"><FishKillGuide lang={p.lang}/></div></details>
@@ -183,7 +222,7 @@ export function HarvestWorkspace(p: Props) {
           </div>
           {(finishedOnly ? finished : active).map(row => <button key={row.id} className="harvest-group-row harvest-species-row" onClick={() => setDetailsId(row.id)}>
             {p.speciesImages[row.species] ? <img src={p.speciesImages[row.species]} alt="" loading="lazy" width="112" height="76"/> : <Fish size={25}/>}
-            <span><strong>{row.species} · #{row.id}</strong><span className="block text-sm text-slate-600">{t('Stocked', 'Inilagay')}: {date(row.stockingDate)}</span><span className="block text-sm text-slate-600">{row.actualHarvestDate ? t('Harvested', 'Inani') : t('Planned harvest', 'Planong ani')}: {date(row.actualHarvestDate || row.targetHarvestDate)}</span>{counts(row)}</span>
+            <span><strong>{row.species} · #{row.id}</strong><span className="block text-sm text-slate-600">{t('Stocked', 'Inilagay')}: {date(row.stockingDate)}</span><span className="block text-sm text-slate-600">{row.actualHarvestDate ? t('Harvested', 'Inani') : t('Planned harvest', 'Planong ani')}: {date(row.actualHarvestDate || row.targetHarvestDate)}</span>{summaries(row)}</span>
             <span className={row.actualHarvestDate ? 'harvest-pill completed' : 'harvest-pill'}>{row.actualHarvestDate ? t('Completed', 'Tapos na') : t('Active', 'Aktibo')}</span><ChevronRight size={18}/>
           </button>)}
           {!(finishedOnly ? finished.length : active.length) && <div className="harvest-empty"><Fish size={28}/><h3 className="font-bold">{finishedOnly ? t('No completed harvests yet', 'Wala pang natapos na ani') : t('No active fish groups yet', 'Wala pang kasalukuyang alaga')}</h3>{!finishedOnly && <p>{t('Add the fish you stocked to start keeping harvest records.', 'Idagdag ang inilagay mong isda para makapagsimula ng tala sa pag-aani.')}</p>}</div>}

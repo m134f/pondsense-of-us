@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { serialReferenceNtu, turbidityOutput } from './turbidityOutput';
+import { sensorTurbidityText, serialReferenceNtu, turbidityOutput } from './turbidityOutput';
 
 test('dashboard reference matches the ESP32 serial reading and rounding', () => {
   for (const [volts, ntu] of [[0.5, 110], [1.089, 84.23], [1.101, 83.71], [1.628, 60.65], [1.698, 57.59], [2.5, 22.5]]) {
@@ -22,6 +22,15 @@ test('only verified NTU is shown as NTU, including zero', () => {
   assert.equal(turbidityOutput(40, 1.628, 2000), '40 NTU');
   assert.equal(turbidityOutput(60.65, 1.628, 2000, true), '1.628 V');
   assert.equal(turbidityOutput(60.65, null, null, true), '\u2014');
+});
+
+test('sensor previews show the approximate value and its monitoring band at the existing thresholds', () => {
+  assert.equal(sensorTurbidityText(0), '0.00 NTU · Safe');
+  assert.equal(sensorTurbidityText(55), '55.00 NTU · Safe');
+  assert.equal(sensorTurbidityText(55.01), '55.01 NTU · Warning');
+  assert.equal(sensorTurbidityText(100), '100.00 NTU · Warning');
+  assert.equal(sensorTurbidityText(100.01), '100.01 NTU · Critical');
+  assert.equal(sensorTurbidityText(74.34, true), '74.34 NTU · Babala');
 });
 
 test('raw sensor data stays in volts or ADC counts', () => {

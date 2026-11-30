@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, TrendingUp } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis, usePlotArea, useXAxisInverseDataSnapScale } from 'recharts';
 import { filterTrendReadings, makeTrendSeries, trendParameters, trendRanges, type TrendParameter, type TrendRange, type TrendReading } from '../lib/sensorTrends';
-import { sensorTurbidityText, unverifiedTurbidityLabel } from '../lib/turbidityOutput';
+import { approximateTurbidityNote, sensorTurbidityText } from '../lib/turbidityOutput';
 
 type Lang = 'en' | 'tl';
 type Point = ReturnType<typeof makeTrendSeries>['rows'][number];
@@ -143,7 +143,7 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
             const row = active ? rows.find(point => point.time === Number(time)) : null;
             return row ? <div className="dashboard-trend-tooltip">{sampleDetails(row)}</div> : null;
           }} />
-          {plotted.flatMap((key, index) => series[key].segments.map(({ index: segment, reference }) => <Line key={`${key}-${segment}`}
+          {plotted.flatMap((key, index) => series[key].segments.map(({ index: segment }) => <Line key={`${key}-${segment}`}
             name={metadata[key][lang]} dataKey={(row: PlotRow) => {
               const { value, segment: rowSegment } = row.values[key];
               if (value == null || rowSegment !== segment) return null;
@@ -152,9 +152,8 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
               const [low, high] = scales[key]!;
               return plotted.length - 1 - index + .12 + .76 * (value - low) / (high - low);
             }}
-            type="linear" stroke={metadata[key].color} strokeWidth={2} strokeDasharray={reference ? '5 3' : undefined}
-            dot={{ r: size.width < 420 && rows.length > 20 ? 1.5 : 2.5, fill: reference ? '#fff' : metadata[key].color,
-              stroke: metadata[key].color, strokeWidth: reference ? 1.25 : 0 }}
+            type="linear" stroke={metadata[key].color} strokeWidth={2}
+            dot={{ r: size.width < 420 && rows.length > 20 ? 1.5 : 2.5, fill: metadata[key].color, strokeWidth: 0 }}
             activeDot={{ r: 4 }} connectNulls={false} isAnimationActive={false} />))}
           <SampleTap pick={setSelectedTime} />
         </LineChart>
@@ -169,7 +168,7 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
     <div className="dashboard-trend-caption">
       <span>{tl ? `${rows.length} sample · PHT` : `${rows.length} samples · PHT`}{plotted.length > 1 && (tl ? ' · Magkakahiwalay na scale' : ' · Independent scales')}</span>
       {sampleRange && <span>{tl ? 'Oras ng mga sample' : 'Sample timestamps'}: {sampleRange} (PHT)</span>}
-      {plotted.includes('turbidity') && <span>{unverifiedTurbidityLabel(tl)}</span>}
+      {plotted.includes('turbidity') && <span>{approximateTurbidityNote(tl)}</span>}
       {deviceMessage && <span>{deviceMessage}</span>}
       {readings.length >= 60 && <span>{tl ? 'Hanggang 60 pinakahuling tala.' : 'Up to 60 recent samples.'}</span>}
       {untimedIds.length > 0 && <span>{tl ? `${untimedIds.length} sample na walang tiyak na oras` : `${untimedIds.length} untimed samples omitted`}</span>}

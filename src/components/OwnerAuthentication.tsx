@@ -36,12 +36,12 @@ export function OwnerLogin({ onLogin }: { onLogin: (user: AppUser) => void; navi
   </LoginFrame>;
 }
 
-export function OwnerPasswordForm({ onDone, lang = 'en', temporary = false }: { onDone?: () => void; lang?: 'en' | 'tl'; temporary?: boolean }) {
+function OwnerPasswordForm({ onDone, lang }: { onDone: () => void; lang: 'en' | 'tl' }) {
   const tl = lang === 'tl';
   const [current, setCurrent] = useState(''); const [password, setPassword] = useState(''); const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const fields = [
-    { value: current, set: setCurrent, label: temporary ? (tl ? 'Pansamantalang password' : 'Current temporary password') : (tl ? 'Kasalukuyang password' : 'Current password'), auto: 'current-password' },
+    { value: current, set: setCurrent, label: tl ? 'Pansamantalang password' : 'Current temporary password', auto: 'current-password' },
     { value: password, set: setPassword, label: tl ? 'Bagong password' : 'New password', auto: 'new-password' },
     { value: confirm, set: setConfirm, label: tl ? 'Ulitin ang bagong password' : 'Confirm new password', auto: 'new-password' },
   ];
@@ -62,11 +62,7 @@ export function OwnerPasswordForm({ onDone, lang = 'en', temporary = false }: { 
       setError(result.error || text);
       void showErrorToast(text);
     }
-    else {
-      setCurrent(''); setPassword(''); setConfirm('');
-      if (!temporary) void showSuccessToast(tl ? 'Napalitan na ang password.' : 'Password changed.');
-      onDone?.();
-    }
+    else onDone();
   }}>
     <p className="text-sm text-slate-600">{tl ? 'Gumamit ng hindi bababa sa 12 character.' : 'Use at least 12 characters.'}</p>
     {fields.map(({ value, set, label, auto }) => <label key={label} className="block text-sm font-semibold">{label}<input required disabled={busy} type="password" minLength={auto === 'new-password' ? 12 : undefined} autoComplete={auto} className="mt-2 w-full rounded-md border border-slate-300 p-3 text-base" value={value} onChange={e => set(e.target.value)} /></label>)}
@@ -76,5 +72,5 @@ export function OwnerPasswordForm({ onDone, lang = 'en', temporary = false }: { 
 }
 
 export function OwnerPasswordChange({ onDone, onLogout, lang = 'en' }: { onDone: () => void; onLogout: () => void; lang?: 'en' | 'tl' }) {
-  return <main className="mx-auto max-w-lg px-4 py-10"><h1 className="text-xl font-bold">{lang === 'tl' ? 'Palitan ang pansamantalang password' : 'Change your temporary password'}</h1><OwnerPasswordForm onDone={onDone} lang={lang} temporary /><button type="button" className="soft-button mt-3" onClick={onLogout}>{lang === 'tl' ? 'Mag-logout' : 'Logout'}</button></main>;
+  return <main className="mx-auto max-w-lg px-4 py-10"><h1 className="text-xl font-bold">{lang === 'tl' ? 'Palitan ang pansamantalang password' : 'Change your temporary password'}</h1><OwnerPasswordForm onDone={onDone} lang={lang} /><button type="button" className="soft-button mt-3" onClick={onLogout}>{lang === 'tl' ? 'Mag-logout' : 'Logout'}</button></main>;
 }

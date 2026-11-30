@@ -52,8 +52,9 @@ async function main() {
     await page.goto(new URL('/history', base).href);
     await status('6 of 6 records shown');
     const row = timestamp => page.getByRole('row').filter({ hasText: timestamp });
-    const zero = '~0.00 NTU · Safe · NTU not verified';
-    const voltageEstimate = '~60.65 NTU · Warning · NTU not verified';
+    const zero = '0.00 NTU · Safe';
+    const voltageEstimate = '60.65 NTU · Warning';
+    await page.getByText('Turbidity NTU is a sensor estimate. It is not used for overall status or fish scoring.', { exact: true }).waitFor();
     await row(previous.timestamp).getByText(zero, { exact: true }).waitFor();
     await row(previous.timestamp).getByText('No recommendation', { exact: true }).waitFor();
     await row(estimate.timestamp).getByRole('cell', { name: '\u2014', exact: true }).waitFor();
@@ -63,7 +64,8 @@ async function main() {
     const detail = page.getByRole('dialog', { name: 'Measurement Record' });
     await detail.getByText(voltageEstimate, { exact: true }).waitFor();
     assert.equal(await detail.locator('dt').count(), 4);
-    assert.doesNotMatch(await detail.innerText(), /ammonia|not calibrated|no calibrated/i);
+    await detail.getByText('Turbidity NTU is a sensor estimate.', { exact: true }).waitFor();
+    assert.doesNotMatch(await detail.innerText(), /ammonia|not calibrated|no calibrated|NTU not verified/i);
     await detail.getByRole('button', { name: 'Close' }).click();
     await row(full.timestamp).getByText(/^Preliminary match:/).waitFor();
     await row(full.timestamp).getByText('3/3 measured', { exact: true }).waitFor();
@@ -85,7 +87,7 @@ async function main() {
     const csv = await fs.readFile(await (await download).path(), 'utf8');
     assert.ok(csv.includes(previous.timestamp));
     assert.match(csv, /"Turbidity output"/);
-    assert.match(csv, /"","[^\r\n]*"~0\.00 NTU · Safe · NTU not verified"/);
+    assert.match(csv, /"","[^\r\n]*"0\.00 NTU · Safe · Sensor estimate"/);
     assert.ok(!csv.includes(today.timestamp) && !csv.includes(legacy.timestamp));
 
     await page.setViewportSize({ width: 320, height: 900 });
@@ -114,8 +116,8 @@ async function main() {
     await exportButton.click();
     const allCsv = await fs.readFile(await (await allDownload).path(), 'utf8');
     const csvRow = allCsv.split('\n').find(line => line.includes(rawOnly.timestamp));
-    assert.match(csvRow, /"","","","[^\r\n]*,"~60\.65 NTU · Warning · NTU not verified"$/);
-    assert.doesNotMatch(allCsv, /ammonia|no calibrated|989\.55|Legacy fish/i);
+    assert.match(csvRow, /"","","","[^\r\n]*,"60\.65 NTU · Warning · Sensor estimate"$/);
+    assert.doesNotMatch(allCsv, /ammonia|no calibrated|NTU not verified|989\.55|Legacy fish/i);
     console.log('History date presets, old custom dates, failed-range retry, Philippine midnight, combined filters, filtered CSV, and mobile layout passed.');
   } finally { await browser.close(); }
 }

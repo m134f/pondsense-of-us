@@ -116,7 +116,7 @@ export function AdminUsers({ openCreate }: { openCreate: boolean }) {
     </AdminDetails>}
     {owner && confirmation !== null && <AdminDetails title="Delete farmer account" close={cancelDelete} locked={busy}>
       <p>Permanently delete <strong>{owner.fullName}</strong>? This removes the account, its fishpen, water readings, harvest records, and SMS history and settings. This cannot be undone.</p>
-      {owner.deviceId != null && <p>Unassign any active ESP32 in Devices first. The hardware itself will not be deleted.</p>}
+      {owner.deviceId != null && <p>Unassign any active ESP32 from Monitoring Device first. The hardware itself will not be deleted.</p>}
       <form onSubmit={event => { event.preventDefault(); void deleteFarmer(owner); }}>
         <label>Type DELETE to confirm<input value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="off" disabled={busy} /></label>
         <div className="admin-actions">

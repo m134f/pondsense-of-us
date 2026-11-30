@@ -15,13 +15,13 @@ export function sensorTurbidityDisplay(ntu: number | null | undefined, voltage: 
     status: classifyTurbidity(value, 'uncalibrated', proposedTurbidityRule, 'preview') };
 }
 
-export function unverifiedTurbidityLabel(tl = false) {
-  return tl ? 'Hindi beripikado ang NTU' : 'NTU not verified';
+export function approximateTurbidityNote(tl = false) {
+  return tl ? 'Tantiya mula sa sensor ang NTU.' : 'Turbidity NTU is a sensor estimate.';
 }
 
 export function sensorTurbidityText(value: number, tl = false) {
   const status = classifyTurbidity(value, 'uncalibrated', proposedTurbidityRule, 'preview');
-  return `~${value.toFixed(2)} NTU · ${turbidityStatusLabel(status, tl)} · ${unverifiedTurbidityLabel(tl)}`;
+  return `${value.toFixed(2)} NTU · ${turbidityStatusLabel(status, tl)}`;
 }
 
 export function turbidityOutput(ntu: number | null | undefined, voltage: number | null | undefined, raw: number | null | undefined, estimated = false) {

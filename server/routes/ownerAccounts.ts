@@ -124,7 +124,7 @@ export function ownerAccountsRouter(db: Pool | null, legacyManagement = false) {
         WHERE owner_user_id = ? AND ended_at IS NULL LIMIT 1 FOR UPDATE`, [id]);
       if (activeAssignment) {
         await c.rollback();
-        return res.status(409).json({ message: 'Unassign the ESP32 in Devices before deleting this farmer.' });
+        return res.status(409).json({ message: 'Unassign the ESP32 in Monitoring Device before deleting this farmer.' });
       }
       // Protect records that belong to another farmer but reference this farmer's data.
       const [[conflicts]] = await c.execute<RowDataPacket[]>(`WITH target AS (SELECT ? AS id),
@@ -182,8 +182,10 @@ export function ownerAccountsRouter(db: Pool | null, legacyManagement = false) {
       await c.beginTransaction();
       const [rows] = await c.query<RowDataPacket[]>('SELECT * FROM users WHERE id = ? AND role = ? FOR UPDATE', [auth.sub, 'farmer']);
       const user = rows[0];
-      if (!user || user.account_status !== 'ACTIVE' || Number(user.auth_version) !== (auth.version ?? 0) || (user.must_change_password && user.temporary_password_expires_at && new Date(user.temporary_password_expires_at).getTime() <= Date.now()) || typeof req.body.currentPassword !== 'string' || !await bcrypt.compare(req.body.currentPassword, user.password_hash)) { await c.rollback(); return res.status(403).json({ message: 'Cannot change password. Check the current password or contact the administrator.' }); }
-      if (await bcrypt.compare(req.body.newPassword, user.password_hash)) { await c.rollback(); return res.status(400).json({ message: 'Choose a different password from your temporary/current password.' }); }
+      if (!user || user.account_status !== 'ACTIVE' || Number(user.auth_version) !== (auth.version ?? 0)) { await c.rollback(); return res.status(403).json({ message: 'Cannot change password. Contact the administrator.' }); }
+      if (!user.must_change_password) { await c.rollback(); return res.status(403).json({ message: 'Password resets are handled by your administrator.' }); }
+      if ((user.temporary_password_expires_at && new Date(user.temporary_password_expires_at).getTime() <= Date.now()) || typeof req.body.currentPassword !== 'string' || !await bcrypt.compare(req.body.currentPassword, user.password_hash)) { await c.rollback(); return res.status(403).json({ message: 'Cannot change password. Check the temporary password or contact the administrator.' }); }
+      if (await bcrypt.compare(req.body.newPassword, user.password_hash)) { await c.rollback(); return res.status(400).json({ message: 'Choose a different password from your temporary password.' }); }
       const hash = await bcrypt.hash(req.body.newPassword, 12);
       await c.execute('UPDATE users SET password_hash = ?, must_change_password = FALSE, temporary_password_expires_at = NULL, password_changed_at = UTC_TIMESTAMP(), auth_version = auth_version + 1 WHERE id = ?', [hash, auth.sub]);
       await c.commit(); createAuthSession(res, auth.sub, 'farmer', Number(user.auth_version) + 1); res.json({ changed: true });

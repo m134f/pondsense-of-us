@@ -67,7 +67,7 @@ async function check(channel, viewport, mobile = false) {
         const button = element.querySelector('.login-form .primary-button');
         return {
           width: box.width, height: box.height, left: box.left, right: box.right,
-          inputHeight: input.getBoundingClientRect().height, buttonHeight: button.getBoundingClientRect().height,
+          inputHeight: Number.parseFloat(getComputedStyle(input).height), buttonHeight: Number.parseFloat(getComputedStyle(button).height),
           scrollWidth: document.documentElement.scrollWidth, viewportWidth: innerWidth,
           photo: getComputedStyle(screen, '::before').backgroundImage,
           motion: getComputedStyle(screen, '::before').animationName,

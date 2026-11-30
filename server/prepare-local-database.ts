@@ -104,7 +104,8 @@ async function ensureAdminStorage() {
       owner_user_id INT NOT NULL,
       species VARCHAR(100) NOT NULL,
       stocking_date DATE NOT NULL,
-      stocked_count INT NOT NULL,
+      stocked_count INT NULL,
+      stocked_weight_kg DECIMAL(13,3) NULL,
       target_harvest_date DATE NOT NULL,
       actual_harvest_date DATE NULL,
       harvested_kg DECIMAL(10,2) NULL,
@@ -126,7 +127,7 @@ async function ensureAdminStorage() {
   )`);
   await pool.execute(`CREATE TABLE IF NOT EXISTS harvest_mortalities (
     id INT AUTO_INCREMENT PRIMARY KEY, batch_id INT NOT NULL, mortality_date DATE NOT NULL,
-    dead_count INT NOT NULL, notes VARCHAR(500) NULL,
+    dead_count INT NULL, dead_weight_kg DECIMAL(13,3) NULL, notes VARCHAR(500) NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (batch_id) REFERENCES harvest_batches(id) ON DELETE CASCADE,
     INDEX (batch_id, mortality_date)

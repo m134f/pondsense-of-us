@@ -1,7 +1,7 @@
 // In-memory Harvest API for browser tests and the isolated localhost preview.
-module.exports = function createHarvestFixture(fishpenAssignment) {
-  const groups = new Map();
-  let nextId = 1;
+module.exports = function createHarvestFixture(fishpenAssignment, initialGroups = []) {
+  const groups = new Map(initialGroups.map(group => [group.id, group]));
+  let nextId = Math.max(0, ...groups.keys()) + 1;
   const ok = (json, status = 200) => ({ status, json });
   return (method, path, body = {}) => {
     if (path === '/api/harvests' && method === 'GET') {
@@ -10,7 +10,10 @@ module.exports = function createHarvestFixture(fishpenAssignment) {
     const groupFields = () => ({
       species: body.species, notes: body.notes, reminderSms: Boolean(body.reminderSms),
       stockingDate: body.stockingDate, targetHarvestDate: body.targetHarvestDate,
-      stockedCount: Number(body.stockedCount), targetWeightG: body.targetWeightG ? Number(body.targetWeightG) : null
+      stockingMethod: body.stockingMethod || 'quantity',
+      stockedCount: body.stockingMethod === 'weight' ? null : Number(body.stockedCount),
+      stockedWeightKg: body.stockingMethod === 'weight' ? Number(body.stockedWeightKg) : null,
+      targetWeightG: body.targetWeightG ? Number(body.targetWeightG) : null
     });
     if (path === '/api/harvests' && method === 'POST') {
       const id = nextId++;
@@ -35,13 +38,13 @@ module.exports = function createHarvestFixture(fishpenAssignment) {
       return ok({ deleted: true });
     }
     if (kind && method === 'POST') {
-      const available = group.stockedCount - group.mortalities.reduce((sum, row) => sum + row.deadCount, 0)
+      const available = group.stockedCount === null ? null : group.stockedCount - group.mortalities.reduce((sum, row) => sum + (row.deadCount ?? 0), 0)
         - group.harvestEvents.reduce((sum, row) => sum + (row.fishCount ?? 0), 0);
-      const count = kind === 'events' ? body.fishCount : kind === 'mortalities' ? Number(body.deadCount) : null;
-      if (kind === 'events' && body.harvestType === 'partial' && count == null) {
+      const count = kind === 'events' ? body.fishCount : kind === 'mortalities' ? body.deadCount : null;
+      if (available !== null && kind === 'events' && body.harvestType === 'partial' && count == null) {
         return ok({ message: 'Enter the number of fish harvested for a partial harvest.' }, 400);
       }
-      if (count != null && (!Number.isSafeInteger(Number(count)) || Number(count) < 1 || Number(count) > available)) {
+      if (count != null && (!Number.isSafeInteger(Number(count)) || Number(count) < 1 || (available !== null && Number(count) > available))) {
         return ok({ message: 'Count exceeds available stock.' }, 400);
       }
       const id = nextId++;
@@ -53,9 +56,9 @@ module.exports = function createHarvestFixture(fishpenAssignment) {
       } else if (kind === 'samples') {
         group.samples.push({ id, sampledAt: body.sampledAt, sampleSize: Number(body.sampleSize), averageWeightG: Number(body.averageWeightG) });
       } else {
-        group.mortalities.push({ id, mortalityDate: body.mortalityDate, deadCount: Number(body.deadCount), notes: body.notes });
+        group.mortalities.push({ id, mortalityDate: body.mortalityDate, deadCount: body.deadCount == null ? null : Number(body.deadCount), deadWeightKg: body.deadWeightKg ?? null, notes: body.notes });
       }
-      return ok({ id, remainingStock: group.actualHarvestDate ? 0 : available - Number(count ?? 0) }, 201);
+      return ok({ id, remainingStock: available === null ? null : group.actualHarvestDate ? 0 : available - Number(count ?? 0) }, 201);
     }
   };
 };

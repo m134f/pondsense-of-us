@@ -11,8 +11,9 @@ const farmer = { id: 2, role: 'farmer', fullName: 'Sample Farmer', phone: '+6391
 const other = { ...farmer, id: 3, fullName: 'Other Farmer', phone: '+639222222222', fishpenName: 'Other Pen', deviceId: 17 };
 const unused = { ...farmer, id: 4, fullName: 'Unused Farmer', phone: '+639333333333', fishpenName: 'Empty Pen', deviceId: null, accountStatus: 'SUSPENDED' };
 const sampleAssignment = 'aaaaaaaa-1234-4321-1234-123456789abc';
+const otherAssignment = 'bbbbbbbb-1234-4321-1234-123456789abc';
 const monitor = { id: 1, credentialDeviceId: 14, name: 'Shared ESP32', chipId: '001122AABBCC', farmer: farmer.fullName,
-  fishpen: farmer.fishpenName, assignmentId: sampleAssignment, status: 'Online', lastUpload: now, active: 1 };
+  fishpen: farmer.fishpenName, fishpenId: 9, assignmentId: sampleAssignment, status: 'Online', lastUpload: now, active: 1 };
 const hardware = [monitor];
 const tilapia = { id: 5, name: 'Tilapia', optimal_ph_min: '6.5', optimal_ph_max: '8.5', optimal_temp_min: 25, optimal_temp_max: 32,
   optimal_do_min: 5, optimal_do_max: 8, optimal_turb_min: 25, optimal_turb_max: 100, max_ammonia: '0.0500' };
@@ -57,7 +58,7 @@ async function main() {
       }
       if (url.pathname === '/api/admin/users/2/status' && method === 'PATCH') farmer.accountStatus = request.postDataJSON().status;
       if (method === 'DELETE' && url.pathname === '/api/admin/owners/2') {
-        return route.fulfill({ status: 409, json: { message: 'Unassign the ESP32 in Devices before deleting this farmer.' } });
+        return route.fulfill({ status: 409, json: { message: 'Unassign the ESP32 in Monitoring Device before deleting this farmer.' } });
       }
       if (method === 'DELETE' && url.pathname === '/api/admin/owners/4') {
         assert.deepEqual(request.postDataJSON(), { confirm: 'DELETE' });
@@ -66,11 +67,11 @@ async function main() {
       }
       if (url.pathname === '/api/admin/thresholds/5' && method === 'PATCH') Object.assign(tilapia, request.postDataJSON());
       if (url.pathname === '/api/admin/hardware' && method === 'POST') {
-        hardware.push({ ...monitor, id: 2, chipId: '001122AABBEE', name: 'Fixture spare', assignmentId: null, farmer: null, fishpen: null, lastUpload: null, status: 'Unassigned' });
+        hardware.push({ ...monitor, id: 2, chipId: '001122AABBEE', name: 'Fixture spare', assignmentId: null, farmer: null, fishpen: null, fishpenId: null, lastUpload: null, status: 'Unassigned' });
         return route.fulfill({ status: 201, json: { hardwareId: 2, deviceKey: 'fixture-device-key' } });
       }
-      if (url.pathname.endsWith('/hardware/1/unassign')) Object.assign(monitor, { assignmentId: null, lastUpload: null, farmer: null, fishpen: null, status: 'Unassigned' });
-      if (url.pathname.endsWith('/hardware/1/assign')) Object.assign(monitor, { assignmentId: 'b', farmer: other.fullName, fishpen: other.fishpenName, status: 'Offline' });
+      if (url.pathname.endsWith('/hardware/1/unassign')) Object.assign(monitor, { assignmentId: null, lastUpload: null, farmer: null, fishpen: null, fishpenId: null, status: 'Unassigned' });
+      if (url.pathname.endsWith('/hardware/1/assign')) Object.assign(monitor, { assignmentId: otherAssignment, farmer: other.fullName, fishpen: other.fishpenName, fishpenId: 10, lastUpload: null, status: 'Offline' });
       const responses = {
         '/api/admin/session': { admin: { id: 1, role: 'admin', fullName: 'Sample Administrator' } },
         '/api/admin/login': { fixtureSession: true },
@@ -80,11 +81,11 @@ async function main() {
         '/api/admin/farmer-water-quality': qualityReport,
         '/api/admin/users': { users: [farmer, other, ...(unusedDeleted ? [] : [unused])] },
         '/api/admin/owners': { temporaryPassword: 'fixture-password' },
-        '/api/admin/hardware': { hardware },
+        '/api/admin/hardware': { hardware, uploadsEnabled: true },
         '/api/admin/hardware/fishpens': { fishpens: [{ ownerId: 2, farmer: farmer.fullName, fishpenId: 9, fishpen: farmer.fishpenName },
           { ownerId: 3, farmer: other.fullName, fishpenId: 10, fishpen: other.fishpenName }] },
         '/api/admin/hardware/1/unassign': { saved: true },
-        '/api/admin/hardware/1/assign': { assignmentId: 'b' },
+        '/api/admin/hardware/1/assign': { assignmentId: otherAssignment },
         '/api/admin/hardware/1/key': { hardwareId: 1, deviceKey: 'fixture-replacement-key' },
         '/api/admin/owners/2/reset-password': { temporaryPassword: 'fixture-reset' },
         '/api/admin/telemetry': { readings: [{ id: 1, owner_name: farmer.fullName, device_id: 14, recorded_at: now, sampled_at: null, ph: null, temperature_c: 28, turbidity_voltage: '1.628', water_contact_confirmed: 1 },
@@ -120,11 +121,16 @@ async function main() {
     await page.getByRole('alert').getByText('Overview temporarily unavailable.').waitFor();
     overviewUnavailable = false;
     await page.getByRole('button', { name: 'Try again' }).click();
-    await page.locator('.admin-metric dd').filter({ hasText: /^Online$/ }).waitFor();
-    assert.deepEqual(await nav.getByRole('link').allTextContents().then(rows => rows.map(s => s.trim())), ['Dashboard', 'Users', 'Devices', 'Thresholds']);
+    const monitoring = page.getByRole('region', { name: 'Monitoring Device' });
+    await monitoring.getByText('Online', { exact: true }).waitFor();
+    await monitoring.getByText('1 device', { exact: true }).waitFor();
+    await monitoring.getByText(farmer.fullName, { exact: true }).waitFor();
+    await monitoring.locator(`time[datetime="${now}"]`).waitFor();
+    await page.locator('.admin-metric dd').filter({ hasText: /^2$/ }).waitFor();
+    assert.deepEqual(await nav.getByRole('link').allTextContents().then(rows => rows.map(s => s.trim())), ['Dashboard', 'Users', 'Thresholds']);
     assert.equal((await page.locator('.admin-sidebar').boundingBox()).width, 180);
     assert.ok(await page.locator('.admin-sidebar-footer').getByRole('button', { name: 'Logout' }).isVisible());
-    assert.deepEqual(await page.locator('.admin-metric dd').allTextContents(), ['2', '1', 'Online', farmer.fullName]);
+    assert.deepEqual(await page.locator('.admin-metric dd').allTextContents(), ['2']);
     assert.equal(await page.getByText(/Sensor Readings|Critical Alerts Today|Recent Activity|SMS Accepted|Farmer Dashboard|Danger Zone/).count(), 0);
     const quality = page.getByRole('region', { name: 'Farmer Water Quality Records', exact: true }).filter({ has: page.getByRole('heading', { name: 'Farmer Water Quality Records' }) });
     const qualityTable = quality.getByRole('table', { name: 'Farmer water quality records' });
@@ -179,11 +185,11 @@ async function main() {
     assert.doesNotMatch(await manual.innerText(), /ammonia|nh3/i);
     assert.equal(await manual.getByText(other.fullName).count(), 0);
     if (process.env.PONDSENSE_ADMIN_RECORDS_ONLY === '1') {
-      await go('/admin/devices');
-      await page.getByRole('table', { name: 'Registered hardware' }).getByRole('button', { name: 'Shared ESP32', exact: true }).click();
+      await go('/admin/dashboard');
+      await monitoring.getByRole('button', { name: 'View upload history' }).click();
       const boardDetail = page.getByRole('dialog', { name: 'Shared ESP32' });
       await boardDetail.getByText('Upload history', { exact: true }).click();
-      await boardDetail.getByRole('table', { name: 'ESP32 uploads' }).getByText('~60.65 NTU · Warning · NTU not verified', { exact: true }).waitFor();
+      await boardDetail.getByRole('table', { name: 'ESP32 uploads' }).getByText('60.65 NTU · Warning', { exact: true }).waitFor();
       assert.deepEqual(errors, []);
       console.log('Admin farmer records omit ammonia; ESP32 upload history labels estimated NTU and provisional status.');
       return;
@@ -214,7 +220,7 @@ async function main() {
     await farmerDetail.getByRole('button', { name: 'Delete account' }).click();
     await confirmDelete.getByLabel('Type DELETE to confirm').fill('DELETE');
     await confirmDelete.getByRole('button', { name: 'Delete permanently' }).click();
-    await confirmDelete.getByRole('alert').filter({ hasText: 'Unassign the ESP32 in Devices' }).waitFor();
+    await confirmDelete.getByRole('alert').filter({ hasText: 'Unassign the ESP32 in Monitoring Device' }).waitFor();
     await toast('Account deletion not confirmed.', 'error').waitFor();
     await confirmDelete.getByRole('button', { name: 'Cancel' }).click();
     await farmerDetail.getByRole('button', { name: 'Reactivate account' }).click();
@@ -237,59 +243,84 @@ async function main() {
     await page.locator('.swal2-toast').getByText('Farmer account deleted.').waitFor();
     await page.getByText('No farmer accounts match.').waitFor();
 
-    await open('Devices');
-    const deviceTable = page.getByRole('table', { name: 'Registered hardware' });
-    await deviceTable.getByText('Online', { exact: true }).waitFor();
-    await save('desktop-devices');
-    await deviceTable.getByRole('button', { name: 'Shared ESP32', exact: true }).click();
+    await open('Dashboard');
+    await monitoring.getByText('Online', { exact: true }).waitFor();
+    const advanced = monitoring.getByText('Advanced Device Settings', { exact: true });
+    assert.equal(await monitoring.getByText(monitor.chipId, { exact: true }).isVisible(), false);
+    assert.equal(await monitoring.getByRole('button', { name: 'Register Hardware' }).count(), 0);
+    assert.equal(await monitoring.getByRole('button', { name: 'Replace Key' }).count(), 0);
+    await save('desktop-monitoring-device');
+    await monitoring.getByRole('button', { name: 'View upload history' }).click();
     const device = page.getByRole('dialog', { name: 'Shared ESP32' });
     await device.getByText('Upload history', { exact: true }).click();
     const uploads = device.getByRole('table', { name: 'ESP32 uploads' });
     await uploads.getByText('Confirmed', { exact: true }).first().waitFor();
-    await uploads.getByText('~60.65 NTU · Warning · NTU not verified', { exact: true }).waitFor();
+    await uploads.getByText('60.65 NTU · Warning', { exact: true }).waitFor();
     for (const [ntu, status] of [[55, 'Safe'], [55.01, 'Warning'], [100, 'Warning'], [100.01, 'Critical']]) {
-      await uploads.getByText(`~${ntu.toFixed(2)} NTU · ${status} · NTU not verified`, { exact: true }).waitFor();
+      await uploads.getByText(`${ntu.toFixed(2)} NTU · ${status}`, { exact: true }).waitFor();
     }
     assert.equal(await uploads.getByText('Not this device').count(), 0);
     await page.keyboard.press('Escape');
 
-    await page.getByRole('button', { name: 'Register Hardware' }).click();
+    const changeAssignment = monitoring.getByRole('button', { name: 'Change Assignment', exact: true });
+    const assignment = page.getByRole('dialog', { name: 'Change Assignment', exact: true });
+    await changeAssignment.click();
+    await assignment.getByText(/Previous readings and alerts stay with this fishpen/).waitFor();
+    const targets = assignment.getByLabel('Farmer and fishpen');
+    await targets.selectOption('10');
+    assert.equal(await targets.getByRole('option', { name: /Sample Farmer/ }).count(), 0);
+    const transfer = assignment.getByRole('button', { name: 'Transfer device' });
+    assert.equal(await transfer.isEnabled(), false);
+    await assignment.getByRole('checkbox').check();
+    await page.keyboard.press('Escape');
+    assert.ok(!writes.some(([, path]) => path.endsWith('/hardware/1/assign')));
+    await changeAssignment.click();
+    await targets.selectOption('10');
+    await assignment.getByRole('checkbox').check();
+    await transfer.click();
+    await monitoring.getByText('Other Pen', { exact: true }).waitFor();
+    await monitoring.getByText('None for current assignment', { exact: true }).waitFor();
+    assert.deepEqual(writes.find(([, path]) => path.endsWith('/hardware/1/assign'))?.[2], { ownerId: 3, fishpenId: 10, confirmedMoved: true, previousAssignmentId: sampleAssignment });
+    assert.ok(!writes.some(([, path]) => path.endsWith('/hardware/1/unassign')));
+
+    await advanced.click();
+    await monitoring.getByText(monitor.chipId, { exact: true }).waitFor();
+    await monitoring.getByRole('button', { name: 'Register Hardware' }).click();
     const register = page.getByRole('dialog', { name: 'Register Hardware' });
     await register.getByLabel('Hardware name').fill('Fixture spare');
     await register.getByLabel('ESP32 Hardware ID').fill('001122AABBEE');
     await register.getByRole('button', { name: 'Register', exact: true }).click();
     const keyDialog = page.getByRole('dialog', { name: 'One-time hardware key' });
-    await toast('Hardware registered.').waitFor();
-    assert.equal(await page.locator('.swal2-toast').getByText(/fixture-device-key/).count(), 0);
+    await keyDialog.getByRole('status').getByText('Hardware registered.', { exact: true }).waitFor();
+    assert.equal(await keyDialog.getByText('fixture-device-key', { exact: true }).count(), 0);
     await keyDialog.getByRole('button', { name: 'Copy Key' }).click();
     await keyDialog.getByText(/Key copied/).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'fixture-device-key');
     await page.keyboard.press('Escape');
     await page.evaluate(() => navigator.clipboard.writeText(''));
 
-    const row = deviceTable.getByRole('row').filter({ hasText: '001122AABBCC' });
-    await row.getByRole('button', { name: 'Unassign Hardware' }).click();
+    const picker = monitoring.getByLabel('Registered device');
+    await monitoring.getByText('2 devices', { exact: true }).waitFor();
+    await picker.selectOption('1');
+    await monitoring.getByRole('button', { name: 'Unassign Hardware' }).click();
     const unassign = page.getByRole('dialog', { name: 'Unassign Shared ESP32?', exact: true });
-    await unassign.getByText(/Assigned to Sample Farmer/).waitFor();
+    await unassign.getByText(/Assigned to Other Farmer/).waitFor();
     await unassign.getByRole('button', { name: 'Unassign hardware', exact: true }).click();
-    await toast('Hardware unassigned.').waitFor();
-    await row.getByRole('button', { name: 'Assign Hardware', exact: true }).waitFor();
-    assert.deepEqual(writes.find(([, path]) => path.endsWith('/hardware/1/unassign'))?.[2], { assignmentId: sampleAssignment });
-    await row.getByRole('button', { name: 'Assign Hardware', exact: true }).click();
-    const assignment = page.getByRole('dialog', { name: 'Assign Shared ESP32' });
-    await assignment.getByLabel('Farmer and fishpen').selectOption('10');
-    assert.equal(await assignment.getByRole('button', { name: 'Activate assignment' }).isEnabled(), false);
-    await assignment.getByRole('checkbox').check();
-    await assignment.getByRole('button', { name: 'Activate assignment' }).click();
-    await toast('Hardware assigned. Waiting for its first upload at this fishpen.').waitFor();
-    await row.getByText('Other Pen', { exact: true }).waitFor();
-    assert.deepEqual(writes.find(([, path]) => path.endsWith('/hardware/1/assign'))?.[2], { ownerId: 3, fishpenId: 10, confirmedMoved: true });
+    await monitoring.getByRole('status').getByText('Hardware unassigned.', { exact: true }).waitFor();
+    await monitoring.getByRole('button', { name: 'Assign Device', exact: true }).click();
+    assert.deepEqual(writes.find(([, path]) => path.endsWith('/hardware/1/unassign'))?.[2], { assignmentId: otherAssignment });
+    const firstAssignment = page.getByRole('dialog', { name: 'Assign Device' });
+    await firstAssignment.getByLabel('Farmer and fishpen').selectOption('10');
+    await firstAssignment.getByRole('checkbox').check();
+    await firstAssignment.getByRole('button', { name: 'Activate assignment' }).click();
+    await monitoring.getByText('Other Pen', { exact: true }).waitFor();
+    assert.deepEqual(writes.filter(([, path]) => path.endsWith('/hardware/1/assign')).at(-1)?.[2], { ownerId: 3, fishpenId: 10, confirmedMoved: true });
     assert.ok(!writes.some(([, path]) => path.endsWith('/hardware/1/key')));
-    await row.getByRole('button', { name: 'Replace Key' }).click();
+    await monitoring.getByRole('button', { name: 'Replace Key' }).click();
     const replace = page.getByRole('dialog', { name: 'Replace the key for Shared ESP32?', exact: true });
     await replace.getByText(/Assigned to Other Farmer/).waitFor();
     await replace.getByRole('button', { name: 'Replace key', exact: true }).click();
-    await toast('Hardware key replaced.').waitFor();
+    await keyDialog.getByRole('status').getByText('Hardware key replaced.', { exact: true }).waitFor();
     await keyDialog.getByRole('button', { name: 'Copy Key' }).waitFor();
     await page.keyboard.press('Escape');
 
@@ -343,7 +374,7 @@ async function main() {
     await security.getByText('Recover access', { exact: true }).click();
     await security.getByText(/system operator/).waitFor();
 
-    for (const retired of ['/admin/logs', '/admin/settings']) {
+    for (const retired of ['/admin/logs', '/admin/settings', '/admin/devices']) {
       await go(retired);
       await page.waitForURL('**/admin/dashboard');
       await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor();
@@ -351,7 +382,7 @@ async function main() {
     assert.deepEqual(writes.filter(([method]) => method === 'DELETE'), [
       ['DELETE', '/api/admin/owners/2', { confirm: 'DELETE' }], ['DELETE', '/api/admin/owners/4', { confirm: 'DELETE' }]
     ]);
-    const pages = { Dashboard: 'dashboard', Users: 'users', Devices: 'devices', Thresholds: 'thresholds' };
+    const pages = { Dashboard: 'dashboard', Users: 'users', Thresholds: 'thresholds' };
     for (const width of [320, 390, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       for (const [target, slug] of Object.entries(pages)) {
@@ -360,9 +391,8 @@ async function main() {
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), target + ' clips at ' + width);
         if (width === 390) {
           if (target === 'Users') await page.getByRole('table', { name: 'Farmer accounts' }).waitFor();
-          if (target === 'Devices') await page.getByRole('table', { name: 'Registered hardware' }).waitFor();
           if (target === 'Thresholds') await page.getByRole('heading', { name: 'Tilapia' }).waitFor();
-          if (target === 'Dashboard') await page.locator('.admin-metric dd li').filter({ hasText: 'Shared ESP32: Offline' }).waitFor();
+          if (target === 'Dashboard') await monitoring.getByText('Offline', { exact: true }).waitFor();
           await save('mobile-' + slug);
         }
       }
@@ -376,7 +406,7 @@ async function main() {
     await page.getByRole('button', { name: 'Logout' }).click();
     await page.getByRole('heading', { name: 'Admin Login' }).waitFor();
     assert.deepEqual(errors, []);
-    console.log('Passed four admin pages at five widths, farmer actions, scoped records and CSV, key copying/replacement, physical hardware assignment and reassignment, species editing, login security, and logout. Fixture API only.');
+    console.log('Passed Admin pages at five widths, the dashboard device card, atomic transfer, key copying/replacement, scoped records, and account actions. Fixture API only.');
   } finally { await browser.close(); }
 }
 

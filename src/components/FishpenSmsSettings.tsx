@@ -7,7 +7,7 @@ type Settings = { fishpens: Pen[]; ownerPhone: string | null; configured: boolea
 export const manualSmsPenKey = (owner: string | number) => `pondsense:manual-sms-fishpen:${owner}`;
 const maskedPhone = (phone: string) => `**** ${phone.slice(-4)}`;
 
-export function FishpenSmsSettings({ ownerId, lang, defaultOpen }: { ownerId: string | number; lang: string; defaultOpen?: boolean }) {
+export function FishpenSmsSettings({ ownerId, lang }: { ownerId: string | number; lang: string }) {
   const tl = lang === 'tl';
   const t = (en: string, fil: string) => tl ? fil : en;
   const [result, setResult] = useState<{ ownerId: string | number; data: Settings | null } | null>(null);
@@ -26,21 +26,27 @@ export function FishpenSmsSettings({ ownerId, lang, defaultOpen }: { ownerId: st
     ? `${maskedPhone(phone)} (${enabled ? t('Enabled', 'Naka-on') : t('Off', 'Naka-off')})`
     : t('Not set', 'Walang nakalagay');
 
-  return <details open={defaultOpen} className="card p-4 sm:p-5">
-    <summary className="cursor-pointer py-2 text-lg font-bold text-slate-900"><Bell size={18} className="mr-2 inline text-teal-700" aria-hidden="true" />{t('SMS Notifications', 'Mga Abiso sa SMS')}</summary>
-    <div className="mt-2 space-y-4 text-sm text-slate-600">
+  const ready = data?.configured && data.policy.reviewed;
+  const automaticStatus = !data?.policy.reviewed ? t('Pending review', 'Hinihintay ang pagsusuri')
+    : data.configured ? t('Available', 'Available') : t('Unavailable', 'Hindi available');
+
+  return <section className="card p-4 sm:p-5" aria-labelledby="farmer-sms-heading">
+    <h2 id="farmer-sms-heading" className="flex items-center gap-2 text-lg font-bold text-slate-900"><Bell size={20} className="text-teal-700" aria-hidden="true" />{t('SMS Notifications', 'Mga Abiso sa SMS')}</h2>
+    <div className="mt-3 space-y-3 text-sm text-slate-600">
       {!current && <p role="status">{t('Loading SMS settings...', 'Kinukuha ang mga setting ng SMS...')}</p>}
       {current && !data && <p role="alert" className="text-red-700">{t('SMS settings could not be loaded.', 'Hindi makuha ang mga setting ng SMS.')}</p>}
       {data && <>
-        <p>{t('Automatic water alerts are sent only for confirmed critical sensor readings. Manual tests and warnings do not send SMS.', 'Nagpapadala lang ng awtomatikong SMS para sa kumpirmadong kritikal na sukat ng sensor. Walang SMS para sa manual test o babala.')}</p>
-        {(!data.configured || !data.policy.reviewed) && <p className="rounded-lg bg-amber-50 p-3 text-amber-900">{!data.policy.reviewed ? t('Automatic water SMS is awaiting administrator threshold review.', 'Naghihintay ng pagsusuri ng admin sa mga limitasyon bago magpadala ng awtomatikong SMS.') : t('Automatic water SMS is temporarily unavailable.', 'Pansamantalang hindi gumagana ang awtomatikong SMS para sa tubig.')}</p>}
-        {pen ? <dl className="space-y-3 border-t border-slate-200 pt-3">
-          <div><dt>{t('Fishpen', 'Fishpen')}</dt><dd className="font-semibold text-slate-900">{pen.name}</dd></div>
-          <div><dt>{t('Fishpen owner', 'May-ari ng fishpen')}</dt><dd className="font-semibold text-slate-900">{status(data.ownerPhone, pen.owner_enabled)}</dd></div>
-          <div><dt>{t('Caretaker', 'Tagapag-alaga')}</dt><dd className="font-semibold text-slate-900">{status(pen.caretaker_phone, pen.caretaker_enabled)}</dd></div>
+        <dl className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 px-3 py-2">
+          <dt className="font-medium text-slate-800">{t('Automatic water SMS', 'Awtomatikong SMS para sa tubig')}</dt>
+          <dd className={`rounded px-2 py-1 text-xs font-bold ${ready ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{automaticStatus}</dd>
+        </dl>
+        <p>{t('Only confirmed Critical sensor readings can trigger a text. Manual tests and warnings do not.', 'Kumpirmadong kritikal na sukat ng sensor lang ang puwedeng magpadala ng SMS. Hindi kasama ang manual test at babala.')}</p>
+        {pen ? <dl className="grid gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2">
+          <div><dt>{t('Fishpen owner', 'May-ari ng fishpen')}</dt><dd className="mt-1 font-semibold text-slate-900">{status(data.ownerPhone, pen.owner_enabled)}</dd></div>
+          <div><dt>{t('Caretaker', 'Tagapag-alaga')}</dt><dd className="mt-1 font-semibold text-slate-900">{status(pen.caretaker_phone, pen.caretaker_enabled)}</dd></div>
         </dl> : <p>{t('No fishpen is assigned yet.', 'Wala pang nakatalagang fishpen.')}</p>}
         <p>{t('Contact the administrator to update SMS recipients.', 'Makipag-ugnayan sa admin para baguhin ang mga tatanggap ng SMS.')}</p>
       </>}
     </div>
-  </details>;
+  </section>;
 }

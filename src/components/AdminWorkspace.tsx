@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Gauge, LayoutDashboard, LogOut, Radio, RadioTower, UserPlus, Users, Wifi } from 'lucide-react';
+import { Gauge, LayoutDashboard, LogOut, UserPlus, Users } from 'lucide-react';
 import { apiJson } from '../lib/api';
 import { farmerBrand } from '../lib/farmerBrand';
 import { AdminHeading, AdminLoad, AdminRefresh, useAdminResource } from './AdminControls';
 import { AdminDeviceSettings } from './AdminDeviceSecurity';
 import { AdminUsers } from './AdminPeople';
-import { SharedHardware, type HardwareRow } from './SharedHardware';
+import { MonitoringDevice, type HardwareInventory } from './SharedHardware';
 import { AdminThresholds } from './AdminPreferences';
 import { AdminWaterQuality } from './AdminWaterQuality';
 import type { FarmerWaterReport } from '../lib/farmerWaterQuality';
@@ -14,7 +14,6 @@ import './admin.css';
 const menu = [
   { path: '/admin/dashboard', label: 'Dashboard', Icon: LayoutDashboard },
   { path: '/admin/users', label: 'Users', Icon: Users },
-  { path: '/admin/devices', label: 'Devices', Icon: Radio },
   { path: '/admin/thresholds', label: 'Thresholds', Icon: Gauge }
 ] as const;
 
@@ -69,7 +68,6 @@ export function AdminWorkspace({ path, navigate }: { path: AdminSection; navigat
       {error && <p className="admin-notice" data-tone="warning" role="alert">{error}</p>}
       {path === '/admin/dashboard' && <AdminOverview navigate={navigate} onCreate={() => { setCreateFarmer(true); navigate('/admin/users'); }} />}
       {path === '/admin/users' && <AdminUsers openCreate={createFarmer} />}
-      {path === '/admin/devices' && <SharedHardware />}
       {path === '/admin/thresholds' && <AdminThresholds />}
       {path === passkeysPath && <>
         <AdminHeading title="Passkeys" />
@@ -85,36 +83,29 @@ type Overview = {
 
 function AdminOverview({ navigate, onCreate }: { navigate: (path: string) => void; onCreate: () => void }) {
   const overview = useAdminResource<Overview>('/api/admin/overview', 30_000);
-  const inventory = useAdminResource<{ hardware: HardwareRow[] }>('/api/admin/hardware', 30_000);
+  const inventory = useAdminResource<HardwareInventory>('/api/admin/hardware', 15_000);
   const waterQuality = useAdminResource<FarmerWaterReport>('/api/admin/farmer-water-quality');
   const data = overview.error ? null : overview.data;
-  const devices = inventory.error ? undefined : inventory.data?.hardware;
-  const fleetValue = (value: (row: HardwareRow) => string) => !devices ? undefined :
-    devices.length === 0 ? 'Not Registered' : devices.length === 1 ? value(devices[0]) :
-      <ul>{devices.map(row => <li key={row.id}><span>{row.name}: </span>{value(row)}</li>)}</ul>;
-  const counts = [
-    ['Total Farmers', data?.counts.farmers, Users],
-    ['Registered Hardware', devices?.length, RadioTower],
-    ['Hardware Status', fleetValue(row => row.status), Wifi],
-    ['Currently Assigned Farmer', devices?.length === 0 ? 'None' : fleetValue(row => row.farmer ?? 'None'), UserPlus]
-  ] as const;
+  const farmers = data?.counts.farmers;
   return <>
     <AdminHeading title="Dashboard"><AdminRefresh busy={overview.busy || inventory.busy || waterQuality.busy} refresh={() => { void overview.refresh(); void inventory.refresh(); void waterQuality.refresh(); }} /></AdminHeading>
     <AdminLoad resource={{ ...overview, data }} />
-    <AdminLoad resource={{ ...inventory, data: inventory.error ? null : inventory.data }} />
-    <dl className="admin-metrics">{counts.map(([label, value, Icon]) => <div className="admin-panel admin-metric" key={label}>
-      <dt><Icon size={17} aria-hidden="true" /> {label}</dt><dd className={typeof value !== 'number' ? 'admin-metric-label' : undefined}>
-        {typeof value === 'number' ? value.toLocaleString('en-PH') : value ?? 'Unavailable'}
-      </dd>
-    </div>)}</dl>
-    <section className="admin-quick" aria-labelledby="admin-quick-title">
-      <h2 id="admin-quick-title">Quick actions</h2>
-      <div className="admin-actions">
-        <button type="button" className="primary-button" onClick={onCreate}><UserPlus size={17} aria-hidden="true" /> Create farmer account</button>
-        <button type="button" className="soft-button" onClick={() => navigate('/admin/devices')}><Radio size={17} aria-hidden="true" /> Manage devices</button>
-        <button type="button" className="soft-button" onClick={() => navigate('/admin/thresholds')}><Gauge size={17} aria-hidden="true" /> Configure thresholds</button>
+    <div className="admin-dashboard-tools">
+      <MonitoringDevice resource={inventory} />
+      <div>
+        <dl className="admin-panel admin-metric">
+          <dt><Users size={17} aria-hidden="true" /> Total Farmers</dt>
+          <dd className={farmers === undefined ? 'admin-metric-label' : undefined}>{farmers?.toLocaleString('en-PH') ?? 'Unavailable'}</dd>
+        </dl>
+        <section className="admin-quick" aria-labelledby="admin-quick-title">
+          <h2 id="admin-quick-title">Quick actions</h2>
+          <div className="admin-actions">
+            <button type="button" className="primary-button" onClick={onCreate}><UserPlus size={17} aria-hidden="true" /> Create farmer account</button>
+            <button type="button" className="soft-button" onClick={() => navigate('/admin/thresholds')}><Gauge size={17} aria-hidden="true" /> Configure thresholds</button>
+          </div>
+        </section>
       </div>
-    </section>
+    </div>
     <AdminWaterQuality resource={waterQuality} />
   </>;
 }

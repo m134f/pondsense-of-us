@@ -6,12 +6,15 @@ import mysql from 'mysql2/promise';
 import type { RowDataPacket, ResultSetHeader } from 'mysql2';
 import bcrypt from 'bcryptjs';
 import { migratePlanning } from './migrations/planning';
+import { migrateHarvestStocking } from './migrations/harvestStocking';
 import { planningContext, archiveRecommendations } from './services/PlanningService';
 import { sendDailySms } from './services/PlanningSms';
 
 // Opt-in only. This never connects to the application's configured database.
 test('planning HTTP, database isolation, history, stock locks and SMS deduplication', { skip: process.env.RUN_PLANNING_DB_TESTS !== '1', timeout: 120000 }, async t => {
   const db = mysql.createPool({ host: '127.0.0.1', port: 3307, user: 'root', password: '', multipleStatements: true });
+  const [[instance]] = await db.query<RowDataPacket[]>('SELECT @@datadir AS datadir');
+  assert.match(String(instance.datadir).replaceAll('\\', '/'), /\/pondsense-(?:admin-report|planning)-test-[^/]+\/?$/i);
   const database = `pondsense_planning_test_${Date.now()}`;
   await db.query(`CREATE DATABASE ${database}`);
   const scoped = mysql.createPool({ host: '127.0.0.1', port: 3307, user: 'root', password: '', database, multipleStatements: true });
@@ -59,6 +62,7 @@ test('planning HTTP, database isolation, history, stock locks and SMS deduplicat
       }
       assert.equal((await request('/readings', a, 'POST', { partialManual: true, ph: 7.2 }, { Origin: 'https://unconfigured.example' })).status, 403);
       assert.equal((await request('/owner/password', a, 'POST', { currentPassword: 'wrong', newPassword: 'another-staging-password' })).status, 403);
+      await scoped.execute('UPDATE users SET must_change_password = TRUE, temporary_password_expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE id = ?', [a]);
       const changed = await request('/owner/password', a, 'POST', { currentPassword: 'test-password-only', newPassword: 'another-staging-password' });
       assert.equal(changed.status, 200, JSON.stringify(changed.data)); assert.ok(changed.cookie);
       assert.equal((await request('/session', a)).status, 403);
@@ -256,6 +260,60 @@ test('planning HTTP, database isolation, history, stock locks and SMS deduplicat
       assert.deepEqual(results.map(r => r.status).sort(), [201, 400]);
       assert.equal((await request(`/harvests/${second.data.id}`, a, 'DELETE')).status, 200);
       assert.ok(!(await request('/harvests', a)).data.harvests.some((row: { id: number }) => row.id === second.data.id));
+    });
+    await t.test('stocking, harvesting and mortality by weight keep unknown counts null', async () => {
+      const byWeight = { species: 'Tilapia', stockingDate: today, targetHarvestDate: today, reminderSms: true, stockingMethod: 'weight', stockedWeightKg: 52.125 };
+      const invalid = [{ ...byWeight, stockedWeightKg: 0 }, { ...byWeight, stockedWeightKg: 1.2345 },
+        { ...byWeight, stockedCount: 123 }, { ...byWeight, stockingMethod: 'quantity', stockedCount: 2.5, stockedWeightKg: null }];
+      for (const input of invalid) assert.equal((await request('/harvests', a, 'POST', input)).status, 400);
+      const created = await request('/harvests', a, 'POST', byWeight);
+      assert.equal(created.status, 201, JSON.stringify(created));
+      const groupId = created.data.id;
+      const path = `/harvests/${groupId}`;
+      assert.equal((await request(path, a, 'PUT', { ...byWeight, stockedWeightKg: 53.125 })).status, 200);
+      assert.equal((await request(`${path}/samples`, a, 'POST', { sampledAt: today, sampleSize: 10, averageWeightG: 320 })).status, 201);
+      assert.equal((await request(path, a, 'PUT', { ...byWeight, stockedWeightKg: null, stockingMethod: 'quantity', stockedCount: 100 })).status, 400);
+      const partial = { harvestType: 'partial', harvestDate: today, weightKg: 70.25, pricePerKg: 120 };
+      assert.equal((await request(`${path}/events`, b, 'POST', partial)).status, 404);
+      const event = await request(`${path}/events`, a, 'POST', partial);
+      assert.equal(event.status, 201); assert.equal(event.data.remainingStock, null);
+      const death = await request(`${path}/mortalities`, a, 'POST', { mortalityDate: today, deadWeightKg: '1.275' });
+      assert.equal(death.status, 201); assert.equal(death.data.remainingStock, null);
+      assert.equal((await request(`${path}/mortalities`, a, 'POST', { mortalityDate: today, deadCount: 3, deadWeightKg: '0.5' })).status, 201);
+      assert.equal((await request(`${path}/mortalities`, a, 'POST', { mortalityDate: today })).status, 400);
+      assert.equal((await request(`${path}/events`, a, 'POST', { ...partial, harvestType: 'complete' })).status, 400);
+      const completion = await request(`${path}/events`, a, 'POST', { ...partial, harvestType: 'complete', weightKg: 12.5, confirmComplete: true });
+      assert.equal(completion.status, 201); assert.equal(completion.data.remainingStock, null);
+      const group = (await request('/harvests', a)).data.harvests.find((row: { id: number }) => row.id === groupId);
+      assert.equal(group.stockedWeightKg, 53.125); assert.equal(group.stockedCount, null); assert.equal(group.stockingMethod, 'weight');
+      assert.equal(Number(group.reminderSms), 1); assert.equal(group.targetHarvestDate, today); assert.equal(group.actualHarvestDate, today);
+      assert.equal(group.harvestEvents.length, 2); assert.ok(group.harvestEvents.every((row: { fishCount: number | null }) => row.fishCount === null));
+      assert.deepEqual(group.mortalities.map((row: { deadCount: number | null; deadWeightKg: number | null }) => [row.deadCount, row.deadWeightKg]), [[3, 0.5], [null, 1.275]]);
+      assert.equal(group.harvestEvents.reduce((sum: number, row: { weightKg: string; pricePerKg: string }) => sum + Number(row.weightKg) * Number(row.pricePerKg), 0), 9930);
+      const historical = (await request('/harvests', a)).data.harvests.find((row: { id: number }) => row.id === id);
+      assert.equal(historical.stockingMethod, 'quantity'); assert.equal(historical.stockedCount, 100); assert.equal(historical.stockedWeightKg, null);
+    });
+    await t.test('existing stocked counts and old mortality rows survive the repeatable migration', async () => {
+      const legacyName = `${database}_legacy`;
+      await db.query(`CREATE DATABASE ${legacyName}`);
+      const legacyDb = mysql.createPool({ host: '127.0.0.1', port: 3307, user: 'root', password: '', database: legacyName });
+      try {
+        await legacyDb.query('CREATE TABLE harvest_batches (id INT PRIMARY KEY, stocked_count INT NOT NULL)');
+        await legacyDb.query('CREATE TABLE harvest_mortalities (id INT PRIMARY KEY, dead_count INT NOT NULL)');
+        await legacyDb.query('INSERT INTO harvest_batches VALUES (25, 200)');
+        await legacyDb.query('INSERT INTO harvest_mortalities VALUES (60, 4)');
+        await migrateHarvestStocking(legacyDb);
+        await migrateHarvestStocking(legacyDb);
+        const [[stock]] = await legacyDb.query<RowDataPacket[]>('SELECT * FROM harvest_batches WHERE id = 25');
+        const [[death]] = await legacyDb.query<RowDataPacket[]>('SELECT * FROM harvest_mortalities WHERE id = 60');
+        assert.deepEqual({ ...stock }, { id: 25, stocked_count: 200, stocked_weight_kg: null });
+        assert.deepEqual({ ...death }, { id: 60, dead_count: 4, dead_weight_kg: null });
+        await legacyDb.query('INSERT INTO harvest_batches VALUES (26, NULL, 3.175)');
+        await legacyDb.query('INSERT INTO harvest_mortalities VALUES (61, NULL, 0.125)');
+      } finally {
+        await legacyDb.end();
+        await db.query(`DROP DATABASE ${legacyName}`);
+      }
     });
     await t.test('daily SMS concurrency, failed status, reminder deduplication', async () => {
       process.env.IPROG_SMS_API_TOKEN = 'test-only-not-a-provider-token';

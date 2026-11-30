@@ -23,6 +23,8 @@ import express from "express";
 import cors from "cors";
 import bcrypt from "bcryptjs";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
+import type { PoolConnection } from 'mysql2/promise';
+import { positiveFishCount, positiveStockKg, stockedAmount } from '../src/lib/harvest';
 import { hasDbConfig, pool } from "./db";
 import { isSmsConfigured, sendSms } from "./sms";
 import { allowFixtureAdmin, authorizedAdminDevice, clearAuthSession, createAuthSession, requireAdmin, revokeSession, verifyAuthToken, type AuthRequest } from "./auth";
@@ -684,7 +686,7 @@ function validateHarvest(body: Record<string, unknown>) {
   const stockingDate = String(body.stockingDate || "");
   const targetHarvestDate = String(body.targetHarvestDate || "");
   const actualHarvestDate = body.actualHarvestDate ? String(body.actualHarvestDate) : null;
-  const stockedCount = Number(body.stockedCount);
+  const stock = stockedAmount(body);
   const harvestedKg = body.harvestedKg === null || body.harvestedKg === undefined || body.harvestedKg === "" ? null : Number(body.harvestedKg);
   const sellingPrice = body.sellingPrice === null || body.sellingPrice === undefined || body.sellingPrice === "" ? null : Number(body.sellingPrice);
   const dateValid = (value: string) => {
@@ -695,12 +697,12 @@ function validateHarvest(body: Record<string, unknown>) {
   if (!species || !dateValid(stockingDate) || !dateValid(targetHarvestDate) || targetHarvestDate < stockingDate) return null;
   if (targetWeightG !== null && (!Number.isFinite(targetWeightG) || targetWeightG <= 0 || targetWeightG > 100_000)) return null;
   if (actualHarvestDate && (!dateValid(actualHarvestDate) || actualHarvestDate < stockingDate)) return null;
-  if (!Number.isSafeInteger(stockedCount) || stockedCount < 1 || stockedCount > 1_000_000_000) return null;
+  if (!stock) return null;
   if (harvestedKg !== null && (!Number.isFinite(harvestedKg) || harvestedKg < 0 || harvestedKg > 1_000_000_000)) return null;
   if (sellingPrice !== null && (!Number.isFinite(sellingPrice) || sellingPrice < 0 || sellingPrice > 1_000_000_000)) return null;
   if (!actualHarvestDate && (harvestedKg !== null || sellingPrice !== null)) return null;
   if (actualHarvestDate && harvestedKg === null) return null;
-  return { species, fishpenName, targetWeightG, reminderSms, stockingDate, stockedCount, targetHarvestDate, actualHarvestDate, harvestedKg, sellingPrice };
+  return { species, fishpenName, targetWeightG, reminderSms, stockingDate, ...stock, targetHarvestDate, actualHarvestDate, harvestedKg, sellingPrice };
 }
 
 function validHarvestDate(value: unknown) {
@@ -710,8 +712,15 @@ function validHarvestDate(value: unknown) {
 }
 
 function validPositiveInteger(value: unknown) {
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 && number <= 1_000_000_000;
+  return positiveFishCount(value) !== null;
+}
+
+async function availableHarvestCount(db: PoolConnection, batchId: number, stockedCount: number | null) {
+  if (stockedCount === null) return null;
+  const [[totals]] = await db.execute<RowDataPacket[]>(
+    `SELECT (SELECT COALESCE(SUM(dead_count),0) FROM harvest_mortalities WHERE batch_id = ?) AS dead,
+            (SELECT COALESCE(SUM(fish_count),0) FROM harvest_events WHERE batch_id = ?) AS harvested`, [batchId, batchId]);
+  return stockedCount - Number(totals.dead) - Number(totals.harvested);
 }
 
 function validNonnegativeMoney(value: unknown) {
@@ -727,6 +736,7 @@ app.get("/api/harvests", async (req, res) => {
     const [rows] = await pool.execute<RowDataPacket[]>(
       `SELECT id, species, fishpen_name AS fishpenName, target_weight_g AS targetWeightG,
               reminder_sms AS reminderSms, DATE_FORMAT(stocking_date, '%Y-%m-%d') AS stockingDate, stocked_count AS stockedCount,
+              stocked_weight_kg AS stockedWeightKg,
               DATE_FORMAT(target_harvest_date, '%Y-%m-%d') AS targetHarvestDate,
               DATE_FORMAT(actual_harvest_date, '%Y-%m-%d') AS actualHarvestDate,
               harvested_kg AS harvestedKg, selling_price AS sellingPrice, notes, sensor_device_id AS sensorDeviceId
@@ -740,7 +750,7 @@ app.get("/api/harvests", async (req, res) => {
        WHERE b.owner_user_id = ? ORDER BY s.sampled_at DESC, s.id DESC`, [auth.sub]) : [[] as RowDataPacket[]];
     const [mortalities] = ids.length ? await pool.query<RowDataPacket[]>(
       `SELECT m.id, m.batch_id AS batchId, DATE_FORMAT(m.mortality_date, '%Y-%m-%d') AS mortalityDate,
-              m.dead_count AS deadCount, m.notes
+              m.dead_count AS deadCount, m.dead_weight_kg AS deadWeightKg, m.notes
        FROM harvest_mortalities m INNER JOIN harvest_batches b ON b.id = m.batch_id
        WHERE b.owner_user_id = ? ORDER BY m.mortality_date DESC, m.id DESC`, [auth.sub]) : [[] as RowDataPacket[]];
     const [events] = ids.length ? await pool.query<RowDataPacket[]>(
@@ -753,12 +763,15 @@ app.get("/api/harvests", async (req, res) => {
     for (const row of rows) waterContexts.set(Number(row.id), await planningContext(pool, auth.sub, Number(row.id), Date.now(), undefined, shared));
     res.json({ fishpenAssignment: res.locals.fishpenAssignment, harvests: rows.map((row) => ({
       ...row,
+      stockingMethod: row.stockedCount === null ? 'weight' : 'quantity',
+      stockedWeightKg: row.stockedWeightKg === null ? null : Number(row.stockedWeightKg),
       waterContext: waterContexts.get(Number(row.id)),
       stockingDate: String(row.stockingDate).slice(0, 10),
       targetHarvestDate: String(row.targetHarvestDate).slice(0, 10),
       actualHarvestDate: row.actualHarvestDate ? String(row.actualHarvestDate).slice(0, 10) : null,
       samples: samples.filter((item) => Number(item.batchId) === Number(row.id)),
-      mortalities: mortalities.filter((item) => Number(item.batchId) === Number(row.id)),
+      mortalities: mortalities.filter((item) => Number(item.batchId) === Number(row.id))
+        .map(item => ({ ...item, deadWeightKg: item.deadWeightKg === null ? null : Number(item.deadWeightKg) })),
       harvestEvents: events.filter((item) => Number(item.batchId) === Number(row.id))
     })), waterStatus: null });
   } catch (error) {
@@ -777,11 +790,11 @@ app.post("/api/harvests", async (req, res) => {
     const pen = await assignedFishpen(connection, auth.sub, true, shared);
     if (!pen) { await connection.rollback(); return res.status(409).json({ message: 'Ask the administrator to assign your fishpen first.' }); }
     const harvest = validateHarvest({ ...req.body, fishpenName: pen.name });
-    if (!harvest || harvest.actualHarvestDate) { await connection.rollback(); return res.status(400).json({ message: 'Check the kind of fish, stocking date, fish count, and planned harvest date. Record actual harvests separately.' }); }
+    if (!harvest || harvest.actualHarvestDate) { await connection.rollback(); return res.status(400).json({ message: 'Check the kind of fish, stocked quantity or weight, and planned harvest dates. Record actual harvests separately.' }); }
     const [result] = await connection.execute<ResultSetHeader>(
-      `INSERT INTO harvest_batches (owner_user_id, species, fishpen_name, target_weight_g, reminder_sms, stocking_date, stocked_count, target_harvest_date, actual_harvest_date, harvested_kg, selling_price, notes, sensor_device_id, fishpen_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [auth.sub, harvest.species, pen.name, harvest.targetWeightG, harvest.reminderSms, harvest.stockingDate, harvest.stockedCount, harvest.targetHarvestDate, null, harvest.harvestedKg, harvest.sellingPrice, String(req.body.notes || '').trim().slice(0, 1000), pen.deviceId, pen.id]);
+      `INSERT INTO harvest_batches (owner_user_id, species, fishpen_name, target_weight_g, reminder_sms, stocking_date, stocked_count, stocked_weight_kg, target_harvest_date, actual_harvest_date, harvested_kg, selling_price, notes, sensor_device_id, fishpen_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [auth.sub, harvest.species, pen.name, harvest.targetWeightG, harvest.reminderSms, harvest.stockingDate, harvest.stockedCount, harvest.stockedWeightKg, harvest.targetHarvestDate, null, harvest.harvestedKg, harvest.sellingPrice, String(req.body.notes || '').trim().slice(0, 1000), pen.deviceId, pen.id]);
     await connection.commit();
     res.status(201).json({ id: result.insertId });
   } catch (error) {
@@ -800,21 +813,18 @@ app.put("/api/harvests/:id", async (req, res) => {
   const connection = await pool.getConnection();
   try {
   await connection.beginTransaction();
-  const [existing] = await connection.query<RowDataPacket[]>('SELECT actual_harvest_date, fishpen_name, sensor_device_id, fishpen_id FROM harvest_batches WHERE id = ? AND owner_user_id = ? FOR UPDATE', [id, auth.sub]);
+  const [existing] = await connection.query<RowDataPacket[]>('SELECT actual_harvest_date, stocked_count, fishpen_name, sensor_device_id FROM harvest_batches WHERE id = ? AND owner_user_id = ? FOR UPDATE', [id, auth.sub]);
   if (!existing[0]) { await connection.rollback(); return res.status(404).json({ message: 'Batch not found.' }); }
-  const [totals] = await connection.query<RowDataPacket[]>(`SELECT
-    (SELECT COALESCE(SUM(dead_count), 0) FROM harvest_mortalities WHERE batch_id = ?) +
-    (SELECT COALESCE(SUM(fish_count), 0) FROM harvest_events WHERE batch_id = ?) AS removed,
-    (SELECT MAX(event_date) FROM (
-      SELECT mortality_date AS event_date FROM harvest_mortalities WHERE batch_id = ?
-      UNION ALL SELECT harvest_date FROM harvest_events WHERE batch_id = ?
-      UNION ALL SELECT sampled_at FROM harvest_samples WHERE batch_id = ?
-    ) dates) AS last_record`, [id, id, id, id, id]);
-  if (harvest.stockedCount < Number(totals[0].removed)) { await connection.rollback(); return res.status(400).json({ message: 'Stock count cannot be less than recorded mortality and harvested fish.' }); }
+  const remaining = await availableHarvestCount(connection, id, harvest.stockedCount);
+  if (remaining !== null && remaining < 0) { await connection.rollback(); return res.status(400).json({ message: 'Stock count cannot be less than recorded mortality and harvested fish.' }); }
   const [dates] = await connection.query<RowDataPacket[]>(`SELECT MIN(event_date) AS first_record FROM (
     SELECT mortality_date AS event_date FROM harvest_mortalities WHERE batch_id = ? UNION ALL SELECT harvest_date FROM harvest_events WHERE batch_id = ?
     UNION ALL SELECT sampled_at FROM harvest_samples WHERE batch_id = ? UNION ALL SELECT observed_at FROM harvest_observations WHERE batch_id = ?
   ) dates`, [id, id, id, id]);
+  if ((dates[0].first_record || existing[0].actual_harvest_date) && (existing[0].stocked_count === null) !== (harvest.stockedCount === null)) {
+    await connection.rollback();
+    return res.status(400).json({ message: 'Stocking method cannot change after records have been saved for this fish group.' });
+  }
   if (dates[0].first_record && harvest.stockingDate > new Date(dates[0].first_record).toLocaleDateString('en-CA')) { await connection.rollback(); return res.status(400).json({ message: 'Stocking date cannot follow existing batch records.' }); }
   if (Boolean(existing[0].actual_harvest_date) !== Boolean(harvest.actualHarvestDate)) { await connection.rollback(); return res.status(400).json({ message: 'Use Record Harvest to close a batch. Completed batches cannot be reopened here.' }); }
   const sensorDeviceId = existing[0].sensor_device_id;
@@ -823,9 +833,9 @@ app.put("/api/harvests/:id", async (req, res) => {
     if (!devices.length) { await connection.rollback(); return res.status(400).json({ message: 'Choose a device assigned to your account.' }); }
   }
   const [result] = await connection.execute<ResultSetHeader>(
-    `UPDATE harvest_batches SET species = ?, fishpen_name = ?, target_weight_g = ?, reminder_sms = ?, stocking_date = ?, stocked_count = ?, target_harvest_date = ?,
+    `UPDATE harvest_batches SET species = ?, fishpen_name = ?, target_weight_g = ?, reminder_sms = ?, stocking_date = ?, stocked_count = ?, stocked_weight_kg = ?, target_harvest_date = ?,
        actual_harvest_date = ?, harvested_kg = ?, selling_price = ?, notes = ?, sensor_device_id = ? WHERE id = ? AND owner_user_id = ?`,
-    [harvest.species, existing[0].fishpen_name, harvest.targetWeightG, harvest.reminderSms, harvest.stockingDate, harvest.stockedCount, harvest.targetHarvestDate, harvest.actualHarvestDate, harvest.harvestedKg, harvest.sellingPrice, String(req.body.notes || '').trim().slice(0, 1000), sensorDeviceId, id, auth.sub]
+    [harvest.species, existing[0].fishpen_name, harvest.targetWeightG, harvest.reminderSms, harvest.stockingDate, harvest.stockedCount, harvest.stockedWeightKg, harvest.targetHarvestDate, harvest.actualHarvestDate, harvest.harvestedKg, harvest.sellingPrice, String(req.body.notes || '').trim().slice(0, 1000), sensorDeviceId, id, auth.sub]
   );
   await connection.commit();
   if (!result.affectedRows) return res.status(404).json({ message: "Harvest record not found." });
@@ -865,11 +875,8 @@ app.post("/api/harvests/:id/samples", async (req, res) => {
     const batch = rows[0];
     if (!batch || batch.actual_harvest_date) { await connection.rollback(); return res.status(404).json({ message: "Active batch not found." }); }
     if (sampledAt < String(batch.stocking_date).slice(0, 10)) { await connection.rollback(); return res.status(400).json({ message: "Sample date cannot precede stocking." }); }
-    const [totals] = await connection.execute<RowDataPacket[]>(
-      `SELECT (SELECT COALESCE(SUM(dead_count),0) FROM harvest_mortalities WHERE batch_id = ?) AS dead,
-              (SELECT COALESCE(SUM(fish_count),0) FROM harvest_events WHERE batch_id = ?) AS harvested`, [batchId, batchId]);
-    const remaining = Number(batch.stocked_count) - Number(totals[0].dead) - Number(totals[0].harvested);
-    if (Number(sampleSize) > remaining) { await connection.rollback(); return res.status(400).json({ message: "Sample size exceeds estimated remaining stock." }); }
+    const remaining = await availableHarvestCount(connection, batchId, batch.stocked_count);
+    if (remaining !== null && Number(sampleSize) > remaining) { await connection.rollback(); return res.status(400).json({ message: "Sample size exceeds estimated remaining stock." }); }
     const [result] = await connection.execute<ResultSetHeader>(
       "INSERT INTO harvest_samples (batch_id, sampled_at, sample_size, average_weight_g, notes) VALUES (?, ?, ?, ?, ?)",
       [batchId, sampledAt, Number(sampleSize), Number(averageWeightG), String(req.body.notes || '').trim().slice(0, 1000)]);
@@ -887,11 +894,15 @@ app.post("/api/harvests/:id/mortalities", async (req, res) => {
   if (!auth) return res.status(401).json({ message: "Login required." });
   if (!pool) return res.status(503).json({ message: "Database is required." });
   const batchId = Number(req.params.id);
-  const { mortalityDate, deadCount } = req.body || {};
+  const { mortalityDate, deadCount, deadWeightKg } = req.body || {};
   if (mortalityDate > new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' })) return res.status(400).json({ message: 'Mortality cannot be recorded in the future.' });
   const notes = String(req.body?.notes || "").trim().slice(0, 500);
-  if (!Number.isSafeInteger(batchId) || !validHarvestDate(mortalityDate) || !validPositiveInteger(deadCount)) {
-    return res.status(400).json({ message: "Check mortality date and number of fish." });
+  const count = positiveFishCount(deadCount);
+  const weight = positiveStockKg(deadWeightKg);
+  if (!Number.isSafeInteger(batchId) || !validHarvestDate(mortalityDate) ||
+      (deadCount != null && deadCount !== '' && count === null) || (deadWeightKg != null && deadWeightKg !== '' && weight === null) ||
+      (count === null && weight === null)) {
+    return res.status(400).json({ message: "Enter the mortality date and an actual fish count or weight." });
   }
   const connection = await pool.getConnection();
   try {
@@ -901,16 +912,14 @@ app.post("/api/harvests/:id/mortalities", async (req, res) => {
     const batch = rows[0];
     if (!batch || batch.actual_harvest_date) { await connection.rollback(); return res.status(404).json({ message: "Active batch not found." }); }
     if (mortalityDate < String(batch.stocking_date).slice(0, 10)) { await connection.rollback(); return res.status(400).json({ message: "Date cannot precede stocking." }); }
-    const [totals] = await connection.execute<RowDataPacket[]>(
-      `SELECT (SELECT COALESCE(SUM(dead_count),0) FROM harvest_mortalities WHERE batch_id = ?) AS dead,
-              (SELECT COALESCE(SUM(fish_count),0) FROM harvest_events WHERE batch_id = ?) AS harvested`, [batchId, batchId]);
-    const remaining = Number(batch.stocked_count) - Number(totals[0].dead) - Number(totals[0].harvested);
-    if (Number(deadCount) > remaining) { await connection.rollback(); return res.status(400).json({ message: "Dead fish count exceeds estimated remaining stock." }); }
+    const remaining = await availableHarvestCount(connection, batchId, batch.stocked_count);
+    if (remaining !== null && count === null) { await connection.rollback(); return res.status(400).json({ message: "Enter the number of dead fish for a group stocked by quantity." }); }
+    if (remaining !== null && count !== null && count > remaining) { await connection.rollback(); return res.status(400).json({ message: "Dead fish count exceeds estimated remaining stock." }); }
     const [result] = await connection.execute<ResultSetHeader>(
-      "INSERT INTO harvest_mortalities (batch_id, mortality_date, dead_count, notes) VALUES (?, ?, ?, ?)",
-      [batchId, mortalityDate, Number(deadCount), notes || null]);
+      "INSERT INTO harvest_mortalities (batch_id, mortality_date, dead_count, dead_weight_kg, notes) VALUES (?, ?, ?, ?, ?)",
+      [batchId, mortalityDate, count, weight, notes || null]);
     await connection.commit();
-    res.status(201).json({ id: result.insertId, remainingStock: remaining - Number(deadCount) });
+    res.status(201).json({ id: result.insertId, remainingStock: remaining === null ? null : remaining - (count ?? 0) });
   } catch (error) {
     await connection.rollback();
     console.error("Mortality record error:", error);
@@ -928,7 +937,6 @@ app.post("/api/harvests/:id/events", async (req, res) => {
   if (harvestDate > new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' })) return res.status(400).json({ message: 'Actual harvest cannot be in the future.' });
   const count = fishCount === "" || fishCount === null || fishCount === undefined ? null
     : typeof fishCount === 'number' || typeof fishCount === 'string' ? Number(fishCount) : NaN;
-  if (harvestType === 'partial' && count === null) return res.status(400).json({ message: 'Enter the number of fish harvested for a partial harvest.' });
   const price = pricePerKg === "" || pricePerKg === null || pricePerKg === undefined ? null : Number(pricePerKg);
   if (!Number.isSafeInteger(batchId) || !["partial", "complete"].includes(harvestType) || !validHarvestDate(harvestDate) ||
       (count !== null && !validPositiveInteger(count)) || !Number.isFinite(Number(weightKg)) || Number(weightKg) <= 0 ||
@@ -943,6 +951,9 @@ app.post("/api/harvests/:id/events", async (req, res) => {
     const batch = rows[0];
     if (!batch || batch.actual_harvest_date) { await connection.rollback(); return res.status(404).json({ message: "Active batch not found." }); }
     if (harvestDate < String(batch.stocking_date).slice(0, 10)) { await connection.rollback(); return res.status(400).json({ message: "Date cannot precede stocking." }); }
+    if (batch.stocked_count !== null && harvestType === 'partial' && count === null) {
+      await connection.rollback(); return res.status(400).json({ message: 'Enter the number of fish harvested for a partial harvest.' });
+    }
     if (harvestType === 'complete') {
       const [later] = await connection.query<RowDataPacket[]>(`SELECT MAX(event_date) AS lastDate FROM (
         SELECT mortality_date AS event_date FROM harvest_mortalities WHERE batch_id = ?
@@ -954,18 +965,15 @@ app.post("/api/harvests/:id/events", async (req, res) => {
         await connection.rollback(); return res.status(400).json({ message: 'Completion cannot precede existing batch records.' });
       }
     }
-    const [totals] = await connection.execute<RowDataPacket[]>(
-      `SELECT (SELECT COALESCE(SUM(dead_count),0) FROM harvest_mortalities WHERE batch_id = ?) AS dead,
-              (SELECT COALESCE(SUM(fish_count),0) FROM harvest_events WHERE batch_id = ?) AS harvested`, [batchId, batchId]);
-    const remaining = Number(batch.stocked_count) - Number(totals[0].dead) - Number(totals[0].harvested);
-    if (count !== null && count > remaining) { await connection.rollback(); return res.status(400).json({ message: "Harvested fish count exceeds estimated remaining stock." }); }
+    const remaining = await availableHarvestCount(connection, batchId, batch.stocked_count);
+    if (remaining !== null && count !== null && count > remaining) { await connection.rollback(); return res.status(400).json({ message: "Harvested fish count exceeds estimated remaining stock." }); }
     const [result] = await connection.execute<ResultSetHeader>(
       `INSERT INTO harvest_events (batch_id, harvest_type, harvest_date, fish_count, weight_kg, price_per_kg, notes)
        VALUES (?, ?, ?, ?, ?, ?, ?)`, [batchId, harvestType, harvestDate, count, Number(weightKg), price, String(req.body.notes || '').trim().slice(0, 1000)]);
     if (harvestType === "complete") await connection.execute(
       "UPDATE harvest_batches SET actual_harvest_date = ? WHERE id = ?", [harvestDate, batchId]);
     await connection.commit();
-    res.status(201).json({ id: result.insertId, remainingStock: harvestType === 'complete' ? 0 : remaining - (count ?? 0) });
+    res.status(201).json({ id: result.insertId, remainingStock: remaining === null ? null : harvestType === 'complete' ? 0 : remaining - (count ?? 0) });
   } catch (error) {
     await connection.rollback();
     console.error("Harvest event error:", error);

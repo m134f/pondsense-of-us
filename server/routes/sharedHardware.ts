@@ -36,6 +36,16 @@ async function lockBoard(c: PoolConnection, id: number) {
   if (!board) throw new HardwareError(404, 'Hardware not found.');
   return board;
 }
+async function endHardwareAssignment(c: PoolConnection, hardwareId: number, assignmentId: string) {
+  const [changed] = await c.execute<ResultSetHeader>(
+    'UPDATE hardware_assignments SET ended_at = UTC_TIMESTAMP(3) WHERE active_hardware_id = ? AND id = ?', [hardwareId, assignmentId]);
+  if (changed.affectedRows !== 1) throw new HardwareError(409, 'The assignment changed. Refresh Monitoring Device.');
+  await c.execute(`UPDATE sms_critical_incidents i JOIN sms_critical_state s ON s.incident_id = i.id
+    SET i.status = 'ended', i.resolved_at = UTC_TIMESTAMP(3)
+    WHERE s.assignment_id = ? AND i.status = 'active'`, [assignmentId]);
+  await c.execute(`UPDATE sms_critical_notifications SET status = 'cancelled', provider_response = 'Hardware assignment ended before sending.'
+    WHERE assignment_id = ? AND status = 'pending'`, [assignmentId]);
+}
 async function currentAssignment(db: Pool | PoolConnection, hardwareId: number, lock = false) {
   const [[row]] = await db.execute<RowDataPacket[]>(`SELECT a.id, a.owner_user_id, a.fishpen_id,
     DATE_FORMAT(a.started_at, '%Y-%m-%dT%H:%i:%s.%fZ') AS started_at
@@ -127,24 +137,35 @@ export function sharedHardwareRouter(db: Pool | null, sharedMode: boolean, parse
     } catch (error) { reportError(res, error); }
   });
   router.post('/admin/hardware/:id/assign', admin, async (req: AuthRequest, res) => {
-    const id = Number(req.params.id), { ownerId, fishpenId, confirmedMoved } = req.body ?? {};
+    const id = Number(req.params.id), { ownerId, fishpenId, confirmedMoved, previousAssignmentId } = req.body ?? {};
     if (!db) return res.status(503).json({ message: 'Database unavailable.' });
     if (!integer(id) || !integer(ownerId) || !integer(fishpenId) || confirmedMoved !== true) {
       return res.status(400).json({ message: 'Select a farmer and fishpen and confirm the prototype is installed there.' });
+    }
+    if (previousAssignmentId !== undefined && !uuid(previousAssignmentId)) {
+      return res.status(400).json({ message: 'Confirm the current assignment before moving the hardware.' });
     }
     try {
       const assignmentId = await transaction(db, async c => {
         const board = await lockBoard(c, id);
         if (!sharedMode && board.owner_user_id != null) throw new HardwareError(409, 'This monitor is still using its legacy assignment.');
         if (Number(board.is_active) !== 1) throw new HardwareError(409, 'Hardware is inactive.');
-        const [[active]] = await c.execute<RowDataPacket[]>('SELECT id FROM hardware_assignments WHERE active_hardware_id = ? FOR UPDATE', [id]);
-        if (active) throw new HardwareError(409, 'End the current assignment before moving the hardware.');
+        const [[active]] = await c.execute<RowDataPacket[]>('SELECT id, fishpen_id FROM hardware_assignments WHERE active_hardware_id = ? FOR UPDATE', [id]);
+        if (previousAssignmentId !== undefined && previousAssignmentId !== active?.id) {
+          throw new HardwareError(409, 'The assignment changed. Refresh Monitoring Device.');
+        }
+        if (active && previousAssignmentId === undefined) throw new HardwareError(409, 'Confirm the current assignment before moving the hardware.');
+        if (active && Number(active.fishpen_id) === fishpenId) throw new HardwareError(409, 'The hardware is already assigned to this fishpen.');
         const [[pen]] = await c.execute<RowDataPacket[]>(`SELECT p.name FROM owner_fishpen_assignments o
           JOIN sms_fishpens p ON p.id = o.fishpen_id AND p.owner_user_id = o.owner_user_id
           JOIN users u ON u.id = o.owner_user_id
           WHERE o.owner_user_id = ? AND p.id = ? AND u.role = 'farmer' AND u.account_status = 'ACTIVE'
             AND u.phone <> '+639000000000' FOR UPDATE`, [ownerId, fishpenId]);
         if (!pen) throw new HardwareError(409, 'The selected fishpen does not belong to an active farmer.');
+        if (active) {
+          await endHardwareAssignment(c, id, String(active.id));
+          await audit(c, req, 'hardware_unassigned', { hardwareId: id, assignmentId: active.id });
+        }
         const next = crypto.randomUUID();
         await c.execute('INSERT INTO hardware_assignments (id, hardware_id, owner_user_id, fishpen_id, fishpen_name, started_at) VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(3))',
           [next, id, ownerId, fishpenId, pen.name]);
@@ -162,8 +183,7 @@ export function sharedHardwareRouter(db: Pool | null, sharedMode: boolean, parse
       await transaction(db, async c => {
         const board = await lockBoard(c, id);
         if (!sharedMode && board.owner_user_id != null) throw new HardwareError(409, 'This monitor is still using its legacy assignment.');
-        const [changed] = await c.execute<ResultSetHeader>('UPDATE hardware_assignments SET ended_at = UTC_TIMESTAMP(3) WHERE active_hardware_id = ? AND id = ?', [id, expected]);
-        if (changed.affectedRows !== 1) throw new HardwareError(409, 'The assignment changed. Refresh the Devices page.');
+        await endHardwareAssignment(c, id, String(expected));
         await audit(c, req, 'hardware_unassigned', { hardwareId: id, assignmentId: expected });
       });
       res.json({ saved: true });

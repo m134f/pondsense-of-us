@@ -3,17 +3,17 @@ import { confirmAction, showErrorToast, showSuccessToast, showWarningToast } fro
 import { historyRecordDay, historyTimestamp, manilaDay, resolveHistoryRange, type HistoryPeriod } from './lib/historyDates';
 import { upsertRecentHistoryRecord } from './lib/historyRecords';
 import { sensorTurbidityValue, compareSensorSamples, sensorConnectionState } from './lib/sensorDisplay';
-import { sensorTurbidityDisplay, sensorTurbidityText, turbidityOutput, unverifiedTurbidityLabel } from './lib/turbidityOutput';
+import { approximateTurbidityNote, sensorTurbidityDisplay, sensorTurbidityText, turbidityOutput } from './lib/turbidityOutput';
 import { proposedTurbidityRule, turbidityStatusLabel, type TurbidityAlertRule } from './lib/turbidityAlert';
 import { SessionLoading } from './components/SessionLoading';
 import { apiErrorMessage } from './lib/apiError';
-import { OwnerLogin, OwnerPasswordChange, OwnerPasswordForm, sessionOwner, type OwnerSession } from './components/OwnerAuthentication';
+import { OwnerLogin, OwnerPasswordChange, sessionOwner, type OwnerSession } from './components/OwnerAuthentication';
 import { LoginFrame } from './components/LoginFrame';
 import { AdminDeviceEnrollment, verifyAdminDevice } from './components/AdminDeviceSecurity';
 import { AdminWorkspace, isAdminSection, type AdminAccount as AdminUser } from './components/AdminWorkspace';
 import { farmerBrand } from './lib/farmerBrand';
 import { HarvestWorkspace, type SavedHarvest } from './components/HarvestWorkspace';
-import { FarmerLanguage, FarmerNavigation } from './components/FarmerNavigation';
+import { FarmerNavigation } from './components/FarmerNavigation';
 import {
   Activity,
   AlertTriangle,
@@ -25,7 +25,6 @@ import {
   Eye,
   Fish,
   History,
-  Lock,
   CalendarDays,
   Radio,
   Thermometer,
@@ -47,7 +46,7 @@ import { activeSpecies, fishDatabase } from "./data/fish";
 import { analyzeWaterQuality, detectRisks, feedingAdvice } from "./lib/decisionEngine";
 import { rankPartialFish } from "./lib/partialFish";
 import { historyAssessmentTurbidity, historyFishFit } from "./lib/historyFishFit";
-import { daysUntilHarvest, harvestStock, harvestReminderDue, harvestStage, recentMortality, csvCell } from "./lib/harvest";
+import { daysUntilHarvest, harvestStock, csvCell, positiveFishCount, positiveStockKg, stockedAmount, type StockingMethod } from "./lib/harvest";
 import { RecommendedActions, type WaterContext } from "./components/RecommendedActions";
 import { FishpenSmsSettings, manualSmsPenKey } from "./components/FishpenSmsSettings";
 import { ManualWaterForm } from "./components/ManualWaterForm";
@@ -109,7 +108,9 @@ export type HarvestBatch = {
   id: number;
   species: string;
   stockingDate: string;
-  stockedCount: number;
+  stockingMethod?: StockingMethod;
+  stockedCount: number | null;
+  stockedWeightKg?: number | null;
   targetHarvestDate: string;
   actualHarvestDate: string | null;
   harvestedKg: number | null;
@@ -118,7 +119,7 @@ export type HarvestBatch = {
   targetWeightG: number | null;
   reminderSms: number | boolean;
   samples: Array<{ id: number; sampledAt: string; sampleSize: number; averageWeightG: number }>;
-  mortalities: Array<{ id: number; mortalityDate: string; deadCount: number; notes: string | null }>;
+  mortalities: Array<{ id: number; mortalityDate: string; deadCount: number | null; deadWeightKg?: number | null; notes: string | null }>;
   harvestEvents: Array<{ id: number; harvestType: "partial" | "complete"; harvestDate: string; fishCount: number | null; weightKg: number; pricePerKg: number | null }>;
 };
 type SensorAnalysisState = {
@@ -1007,7 +1008,7 @@ export default function App() {
         historyFishDisplay(row, fishDb, 'en').score,
         historyStatus(row),
         isPartialSession(row) ? 'Partial - measured parameters only' : 'Complete',
-        historyTurbidityText(row)
+        historySensorTurbidity(row) !== null ? `${historyTurbidityText(row)} · Sensor estimate` : historyTurbidityText(row)
       ])
     ];
     const csv = rows.map(row => row.map(csvCell).join(',')).join('\n');
@@ -1135,7 +1136,7 @@ export default function App() {
 
       {farmerPath === "/harvest" && <HarvestPage currentUser={currentUser} lang={lang} fishDb={fishDb} navigate={navigate} leaveGuard={harvestLeaveGuard} />}
 
-      {farmerPath.startsWith('/profile') && <ProfilePage currentUser={currentUser} lang={lang} setLang={setLang} telemetry={sensorTelemetry} now={clock.getTime()} focusDevice={farmerPath === '/profile/device-sms'} onTestSms={hasAnalyzed && scores.length ? testSms : undefined} />}
+      {farmerPath.startsWith('/profile') && <ProfilePage currentUser={currentUser} lang={lang} telemetry={sensorTelemetry} now={clock.getTime()} focusDevice={farmerPath === '/profile/device-sms'} onTestSms={hasAnalyzed && scores.length ? testSms : undefined} />}
       </div>
 
       {authOpen && (
@@ -1484,8 +1485,8 @@ function SensorFishComparison({ telemetry, live, fish, rule, lang }: {
               const check = detail.checks.find(item => item.key === key);
               if (key === 'turbidity' && provisionalTurbidity?.value != null) return <div key={key}>
                 <dt><info.Icon size={16} aria-hidden="true" />{info[lang]}</dt>
-                <dd><strong>~{provisionalTurbidity.value.toFixed(info.decimals)}{info.unit}</strong>
-                  <small>{turbidityStatusLabel(provisionalTurbidity.status, tl)} · {unverifiedTurbidityLabel(tl)}</small></dd>
+                <dd><strong title={approximateTurbidityNote(tl)}>{provisionalTurbidity.value.toFixed(info.decimals)}{info.unit}</strong>
+                  <small>{turbidityStatusLabel(provisionalTurbidity.status, tl)}</small></dd>
                 <dd data-fit="missing">{tl ? 'Hindi kasama sa score' : 'Not scored'}</dd>
               </div>;
               const label = !check ? (tl ? 'Walang sukat' : 'Not measured')
@@ -1545,7 +1546,7 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
         const info = monitorLabels[key];
         const isTurbidity = key === 'turbidity';
         const value = isTurbidity ? turbidity.value : values[key];
-        const output = value === null ? '\u2014' : `${isTurbidity ? '~' : ''}${value.toFixed(info.decimals)}`;
+        const output = value === null ? '\u2014' : value.toFixed(info.decimals);
         const status = live ? statuses[key] : null;
         const displayPreview = isTurbidity && live ? turbidity.status : null;
         const approximate = isTurbidity && value !== null ? (tl ? 'Tantyang NTU mula sa sensor' : 'Approximate sensor NTU') : undefined;
@@ -2248,9 +2249,13 @@ function DashboardTrends({
   );
 }
 
+function historySensorTurbidity(row: SessionRecord) {
+  return row.inputMode === 'sensor' ? sensorTurbidityDisplay(row.turbidity, row.turbidityVoltage, row.turbidityEstimated).value : null;
+}
+
 function historyTurbidityText(row: SessionRecord, tl = false) {
   if (row.inputMode === 'sensor') {
-    const { value } = sensorTurbidityDisplay(row.turbidity, row.turbidityVoltage, row.turbidityEstimated);
+    const value = historySensorTurbidity(row);
     return value === null ? '\u2014' : sensorTurbidityText(value, tl);
   }
   return turbidityOutput(row.turbidity, row.turbidityVoltage, row.turbidityRaw, row.turbidityEstimated);
@@ -2332,6 +2337,9 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
         </div>}
         <p className="mt-3 text-sm text-slate-600">{lang === 'tl' ? 'Ang Safe, Warning, at Critical ay para lamang sa mga sinukat na parameter. Hindi kinukumpirma ng bahagyang pagsusuri na ligtas ang buong tubig.' : 'Safe, Warning, and Critical describe measured parameters only. A partial test does not confirm overall water safety.'}</p>
         <p className="mt-1 text-sm text-slate-600">{lang === 'tl' ? 'Ang paunang tugma at measured fit ay kinuwenta mula sa naitalang sukat gamit ang kasalukuyang fish ranges; hindi ito naka-save na full score o pahintulot nang mag-stock.' : 'Preliminary match and measured fit are calculated from saved readings using current fish ranges; they are not saved full scores or stocking approval.'}</p>
+        {filteredSessions.some(row => historySensorTurbidity(row) !== null) && <p className="mt-1 text-sm text-slate-600">
+          {approximateTurbidityNote(tl)} {tl ? 'Hindi ito kasama sa pangkalahatang status o sa score ng isda.' : 'It is not used for overall status or fish scoring.'}
+        </p>}
         <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(12rem,1fr)_auto_auto_auto_auto]">
             <input
               className="min-h-11 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-4 py-2 outline-none focus:border-teal-600"
@@ -2437,6 +2445,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
           <dl className="my-4 grid grid-cols-2 gap-3">{historyMeasurements(record, tl).map(([label, value]) => <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}</dl>
           <div className="flex flex-wrap items-center gap-2">{sourceBadge(record)}<span className={measurementBadge(historyStatus(record))}>{statusText(historyStatus(record), lang)}</span></div>
           {isPartialSession(record) && <p className="mt-2 text-sm text-slate-600">{partialLabel}</p>}
+          {historySensorTurbidity(record) !== null && <p className="mt-2 text-sm text-slate-600">{approximateTurbidityNote(tl)}</p>}
           <p className="mt-3 font-semibold">{historyFishDisplay(record, fishDb, lang).fish} · {historyFishDisplay(record, fishDb, lang).score}</p><p className="text-sm text-slate-600">{historyFishDisplay(record, fishDb, lang).note}</p></>}
       </dialog>
     </main>
@@ -2448,7 +2457,7 @@ function AuthPage({ navigate, onLogin }: { initialMode?: 'login' | 'register'; t
   return <OwnerLogin navigate={navigate} onLogin={onLogin} />;
 }
 
-function ProfilePage({ currentUser, lang, setLang, telemetry, now, focusDevice, onTestSms }: { currentUser: AppUser; lang: Lang; setLang: (lang: Lang) => void; telemetry: SensorTelemetry | null; now: number; focusDevice: boolean; onTestSms?: () => void }) {
+function ProfilePage({ currentUser, lang, telemetry, now, focusDevice, onTestSms }: { currentUser: AppUser; lang: Lang; telemetry: SensorTelemetry | null; now: number; focusDevice: boolean; onTestSms?: () => void }) {
   const tl = lang === 'tl';
   const deviceSection = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -2457,24 +2466,18 @@ function ProfilePage({ currentUser, lang, setLang, telemetry, now, focusDevice, 
     return () => cancelAnimationFrame(frame);
   }, [focusDevice]);
   return <main className="space-y-6">
-    <header><h1>{tl ? 'Account at Settings' : 'Account & Settings'}</h1><p className="mt-1 text-slate-600">{currentUser.fishpenAssignment?.name}</p></header>
+    <header><h1>{tl ? 'Account at Settings' : 'Account & Settings'}</h1></header>
     <div className="farmer-account-grid">
-      <div className="space-y-4">
-        <section className="card p-5">
-          <h2 className="flex items-center gap-2 text-lg font-bold"><User size={20} className="text-teal-700" />{tl ? 'Aking Profile' : 'My Profile'}</h2>
-          <dl className="mt-3 divide-y divide-slate-200">
-            {[[tl ? 'Pangalan' : 'Name', currentUser.fullName], [tl ? 'Numero ng cellphone' : 'Mobile number', currentUser.phone], [tl ? 'Tungkulin' : 'Role', currentUser.role === 'farmer' ? (tl ? 'Tagapamahala ng fishpen' : 'Fishpen operator') : currentUser.role], ['Fishpen', currentUser.fishpenAssignment?.name]].map(([label, value]) => <div key={label} className="grid gap-1 py-3 sm:grid-cols-2"><dt className="text-slate-600">{label}</dt><dd className="break-words font-semibold">{value || '—'}</dd></div>)}
-          </dl>
-        </section>
-        <section className="card p-5"><h2 className="mb-3 text-lg font-bold">{tl ? 'Wika' : 'Language'}</h2><FarmerLanguage lang={lang} setLang={setLang} /></section>
-        <section className="card p-5">
-          <h2 className="flex items-center gap-2 text-lg font-bold"><Lock size={19} className="text-teal-700" />{tl ? 'Password at Seguridad' : 'Password & Security'}</h2>
-          <details className="mt-2"><summary className="py-2 font-semibold text-teal-800">{tl ? 'Palitan ang password' : 'Change password'}</summary><OwnerPasswordForm lang={lang} /></details>
-        </section>
-      </div>
+      <section className="card p-4 sm:p-5" aria-labelledby="farmer-profile-heading">
+        <h2 id="farmer-profile-heading" className="flex items-center gap-2 text-lg font-bold"><User size={20} className="text-teal-700" aria-hidden="true" />{tl ? 'Aking Profile' : 'My Profile'}</h2>
+        <dl className="mt-3 divide-y divide-slate-200 text-sm">
+          {[[tl ? 'Pangalan' : 'Name', currentUser.fullName], [tl ? 'Numero ng cellphone' : 'Mobile number', currentUser.phone], [tl ? 'Tungkulin' : 'Role', currentUser.role === 'farmer' ? (tl ? 'Tagapamahala ng fishpen' : 'Fishpen operator') : currentUser.role], ['Fishpen', currentUser.fishpenAssignment?.name]].map(([label, value]) => <div key={label} className="grid gap-1 py-3 sm:grid-cols-2"><dt className="text-slate-600">{label}</dt><dd className="break-words font-semibold">{value || '—'}</dd></div>)}
+        </dl>
+        <p className="border-t border-slate-200 pt-3 text-sm text-slate-600">{tl ? 'Admin ang nagre-reset ng password.' : 'Password resets are handled by your administrator.'}</p>
+      </section>
       <div className="farmer-device-settings space-y-4" ref={deviceSection} tabIndex={-1} aria-label={tl ? 'Device at SMS' : 'Device & SMS Settings'}>
         <ConnectEsp32 lang={lang} telemetry={telemetry} now={now} />
-        <FishpenSmsSettings key={currentUser.id} ownerId={currentUser.id} lang={lang} defaultOpen />
+        <FishpenSmsSettings key={currentUser.id} ownerId={currentUser.id} lang={lang} />
         {onTestSms && <button type="button" className="soft-button" onClick={onTestSms}>{tl ? 'Subukan ang SMS alert' : 'Test SMS Alert'}</button>}
       </div>
     </div>
@@ -2493,7 +2496,7 @@ function HarvestPage({ currentUser, lang, fishDb, navigate, leaveGuard }: { curr
   const t = (en: string, tl: string) => lang === 'tl' ? tl : en;
   const [assignment, setAssignment] = useState<{ id: number; name: string; deviceId: number | null } | null>(null);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
-  const emptyForm = { notes: "", sensorDeviceId: "", species: fishDb[0]?.name || "Tilapia", fishpenName: "", targetWeightG: "", reminderSms: false, stockingDate: today, stockedCount: "", targetHarvestDate: "", actualHarvestDate: "", harvestedKg: "", sellingPrice: "" };
+  const emptyForm = { notes: "", sensorDeviceId: "", species: fishDb[0]?.name || "Tilapia", fishpenName: "", targetWeightG: "", reminderSms: false, stockingDate: today, stockingMethod: 'quantity' as StockingMethod, stockedCount: "", stockedWeightKg: "", targetHarvestDate: "", actualHarvestDate: "", harvestedKg: "", sellingPrice: "" };
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [records, setRecords] = useState<HarvestBatch[]>([]);
@@ -2502,7 +2505,7 @@ function HarvestPage({ currentUser, lang, fishDb, navigate, leaveGuard }: { curr
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [action, setAction] = useState<"batch" | "harvest" | "mortality">("batch");
   const emptyEvent = { harvestType: "partial", harvestDate: today, fishCount: "", weightKg: "", pricePerKg: "", notes: "" };
-  const emptyMortality = { mortalityDate: today, deadCount: "", notes: "" };
+  const emptyMortality = { mortalityDate: today, deadCount: "", deadWeightKg: "", notes: "" };
   const [eventForm, setEventForm] = useState(emptyEvent);
   const [savedHarvest, setSavedHarvest] = useState<SavedHarvest | null>(null);
   const [mortalityForm, setMortalityForm] = useState(emptyMortality);
@@ -2588,18 +2591,21 @@ function HarvestPage({ currentUser, lang, fishDb, navigate, leaveGuard }: { curr
   };
   const save = async () => {
     if (!assignment) return setMessage({ error: true, text: lang === 'tl' ? 'Ipa-assign muna sa administrator ang iyong fishpen.' : 'Ask the administrator to assign your fishpen first.' });
-    if (!form.species || !form.stockingDate || !form.targetHarvestDate || !Number(form.stockedCount)) {
-      setMessage({ error: true, text: lang === "tl" ? "Punan ang isda, petsa, at dami ng inalagaan." : "Enter species, dates, and number stocked." });
+    const stock = stockedAmount(form);
+    if (!form.species || !form.stockingDate || !form.targetHarvestDate || !stock) {
+      setMessage({ error: true, text: t('Enter the fish type, dates, and a valid stocking quantity or weight.', 'Ilagay ang uri ng isda, mga petsa, at tamang bilang o timbang.') });
       return;
     }
+    const stocked = stock.stockedCount === null ? `${stock.stockedWeightKg} kg ${t('stocked', 'ang inilagay')}`
+      : `${stock.stockedCount} ${t('fish stocked', 'isdang inilagay')}`;
     await confirmWrite({
       title: editingId ? t('Save changes to this fish group?', 'I-save ang mga pagbabago sa grupong ito?') : t('Are you sure you want to save this record?', 'Sigurado ka bang i-save ang talang ito?'),
-      text: `${form.species}: ${form.stockedCount} ${t('fish stocked', 'isdang inilagay')}. ${t('Planned harvest', 'Planong ani')}: ${form.targetHarvestDate}.`,
+      text: `${form.species}: ${stocked}. ${t('Planned harvest', 'Planong ani')}: ${form.targetHarvestDate}.`,
       label: editingId ? t('Save changes', 'I-save ang pagbabago') : t('Save fish group', 'I-save ang grupo'),
       successToast: t('Fish group saved.', 'Nai-save ang grupo ng isda.')
     }, () => apiJson(editingId ? `/api/harvests/${editingId}` : "/api/harvests", {
       method: editingId ? "PUT" : "POST",
-      body: JSON.stringify({ species: form.species, notes: form.notes, reminderSms: form.reminderSms, stockingDate: form.stockingDate, targetHarvestDate: form.targetHarvestDate, stockedCount: Number(form.stockedCount), targetWeightG: form.targetWeightG || null, actualHarvestDate: form.actualHarvestDate || null, harvestedKg: form.harvestedKg || null, sellingPrice: form.sellingPrice || null })
+      body: JSON.stringify({ species: form.species, notes: form.notes, reminderSms: form.reminderSms, stockingDate: form.stockingDate, targetHarvestDate: form.targetHarvestDate, stockingMethod: form.stockingMethod, ...stock, targetWeightG: form.targetWeightG || null, actualHarvestDate: form.actualHarvestDate || null, harvestedKg: form.harvestedKg || null, sellingPrice: form.sellingPrice || null })
     }), () => {
       setShowForm(false);
       setForm(emptyForm);
@@ -2611,7 +2617,7 @@ function HarvestPage({ currentUser, lang, fishDb, navigate, leaveGuard }: { curr
     setMessage(null);
     setEditingId(row.id);
     setShowForm(true);
-    const nextForm = { notes: row.notes || "", sensorDeviceId: row.sensorDeviceId ? String(row.sensorDeviceId) : "", species: row.species, fishpenName: row.fishpenName || "", targetWeightG: row.targetWeightG === null ? "" : String(row.targetWeightG), reminderSms: Boolean(row.reminderSms), stockingDate: String(row.stockingDate).slice(0, 10), stockedCount: String(row.stockedCount), targetHarvestDate: String(row.targetHarvestDate).slice(0, 10), actualHarvestDate: row.actualHarvestDate ? String(row.actualHarvestDate).slice(0, 10) : "", harvestedKg: row.harvestedKg === null ? "" : String(row.harvestedKg), sellingPrice: row.sellingPrice === null ? "" : String(row.sellingPrice) };
+    const nextForm: typeof emptyForm = { notes: row.notes || "", sensorDeviceId: row.sensorDeviceId ? String(row.sensorDeviceId) : "", species: row.species, fishpenName: row.fishpenName || "", targetWeightG: row.targetWeightG === null ? "" : String(row.targetWeightG), reminderSms: Boolean(row.reminderSms), stockingDate: String(row.stockingDate).slice(0, 10), stockingMethod: row.stockingMethod ?? (row.stockedCount === null ? 'weight' : 'quantity'), stockedCount: String(row.stockedCount ?? ''), stockedWeightKg: String(row.stockedWeightKg ?? ''), targetHarvestDate: String(row.targetHarvestDate).slice(0, 10), actualHarvestDate: row.actualHarvestDate ? String(row.actualHarvestDate).slice(0, 10) : "", harvestedKg: row.harvestedKg === null ? "" : String(row.harvestedKg), sellingPrice: row.sellingPrice === null ? "" : String(row.sellingPrice) };
     draftBaseline.current = JSON.stringify(nextForm);
     setForm(nextForm);
     setAction("batch");
@@ -2650,17 +2656,28 @@ function HarvestPage({ currentUser, lang, fishDb, navigate, leaveGuard }: { curr
     if (!selected || !assignment || loadError || loading || action === 'batch') return;
     const confirmComplete = action === "harvest" && eventForm.harvestType === "complete";
     const input = action === 'harvest' ? eventForm.fishCount : mortalityForm.deadCount;
-    const count = input === '' && confirmComplete ? null : Number(input);
+    const count = positiveFishCount(input);
+    const mortalityWeight = action === 'mortality' ? positiveStockKg(mortalityForm.deadWeightKg) : null;
     const balance = stockFor(selected);
     const available = balance.remaining;
-    if (count !== null && (!Number.isSafeInteger(count) || count < 1 || count > available)) {
-      const text = t('Enter a whole fish count within the available stock.', 'Maglagay ng buong bilang na hindi lalampas sa natitirang isda.');
+    const countRequired = selected.stockedCount !== null && !confirmComplete;
+    const error = count === null && (input !== '' || countRequired)
+      ? t('Enter a positive whole number for the fish count.', 'Maglagay ng positibong buong bilang ng isda.')
+      : count !== null && available !== null && count > available
+        ? t('The fish count exceeds the available stock.', 'Mas marami ang bilang kaysa sa natitirang isda.')
+      : action === 'mortality' && ((mortalityForm.deadWeightKg !== '' && mortalityWeight === null) || (count === null && mortalityWeight === null))
+        ? t('Enter a fish count or a positive weight with up to three decimal places.', 'Maglagay ng bilang ng isda o timbang na may hanggang tatlong decimal.')
+        : '';
+    if (error) {
+      const text = error;
       setMessage({ error: true, text });
       void showWarningToast(text);
       return;
     }
-    const afterSave = count === null ? '' : t(`${count} fish. Remaining after save: ${balance.uncounted ? 'up to ' : ''}${available - count}.`,
-      `${count} isda. Matitira pagkatapos i-save: ${balance.uncounted ? 'hanggang ' : ''}${available - count}.`);
+    const countRecorded = count === null ? '' : t(`${count} fish.`, `${count} isda.`);
+    const afterSave = count === null || available === null ? countRecorded : `${countRecorded} ${t(
+      `Remaining after save: ${balance.uncounted ? 'up to ' : ''}${available - count}.`,
+      `Matitira pagkatapos i-save: ${balance.uncounted ? 'hanggang ' : ''}${available - count}.`)}`;
     const completeNote = t('This closes the group and keeps its history.', 'Magsasara ang grupo, pero mananatili ang mga tala nito.');
     const confirmation = action === 'harvest' ? {
       title: confirmComplete ? t('Save harvest and close this fish group?', 'I-save ang ani at tapusin ang grupong ito?') : t('Save this partial harvest?', 'I-save ang bahagyang ani?'),
@@ -2670,14 +2687,15 @@ function HarvestPage({ currentUser, lang, fishDb, navigate, leaveGuard }: { curr
         : t('Partial harvest saved.', 'Nai-save ang bahagyang ani.')
     } : {
       title: t('Save this fish death record?', 'I-save ang tala ng namatay na isda?'),
-      text: afterSave,
+      text: [mortalityWeight === null ? '' : `${mortalityWeight} kg.`, afterSave].filter(Boolean).join(' '),
       label: t('Save fish deaths', 'I-save ang tala'),
       successToast: t('Fish death record saved.', 'Nai-save ang tala ng namatay na isda.')
     };
     const endpoint = action === "harvest" ? "events" : "mortalities";
-    const payload = action === "harvest" ? { ...eventForm, fishCount: count, confirmComplete } : mortalityForm;
+    const payload = action === "harvest" ? { ...eventForm, fishCount: count, confirmComplete }
+      : { ...mortalityForm, deadCount: count, deadWeightKg: mortalityWeight };
     await confirmWrite({ ...confirmation, text: `${selected.species} #${selected.id}. ${confirmation.text}` },
-      () => apiJson<{ id: number; remainingStock?: number }>(`/api/harvests/${selected.id}/${endpoint}`, { method: "POST", body: JSON.stringify(payload) }), async data => {
+      () => apiJson<{ id: number; remainingStock?: number | null }>(`/api/harvests/${selected.id}/${endpoint}`, { method: "POST", body: JSON.stringify(payload) }), async data => {
       const refreshed = (await refresh())?.find(row => row.id === selected.id);
       if (!mounted.current) return;
       if (action === 'harvest' && data?.id) {
@@ -2690,10 +2708,12 @@ function HarvestPage({ currentUser, lang, fishDb, navigate, leaveGuard }: { curr
     });
   };
   const exportCsv = () => {
-    const lines = [["Fishpen", "Species", "Stocking date", "Stocked fish", "Target harvest", "Actual harvest", "Harvest type", "Fish harvested", "Harvested kg", "Price per kg", "Estimated gross sales"]];
+    const lines = [["Fishpen", "Species", "Stocking date", "Stocked fish", "Target harvest", "Actual harvest", "Harvest type", "Fish harvested", "Harvested kg", "Price per kg", "Estimated gross sales", "Stocking method", "Stocked kg"]];
     filtered.forEach((row) => {
-      if (row.harvestEvents?.length) row.harvestEvents.forEach((event) => lines.push([row.fishpenName || "", row.species, row.stockingDate, String(row.stockedCount), row.targetHarvestDate, event.harvestDate, event.harvestType, String(event.fishCount ?? ""), String(event.weightKg), String(event.pricePerKg ?? ""), event.pricePerKg === null ? "" : String(Number(event.weightKg) * Number(event.pricePerKg))]));
-      else lines.push([row.fishpenName || "", row.species, row.stockingDate, String(row.stockedCount), row.targetHarvestDate, row.actualHarvestDate || "", row.actualHarvestDate ? "complete" : "", "", String(row.harvestedKg ?? ""), String(row.sellingPrice ?? ""), row.sellingPrice === null ? "" : String(Number(row.harvestedKg || 0) * Number(row.sellingPrice))]);
+      const group = [row.fishpenName || "", row.species, row.stockingDate, String(row.stockedCount ?? ""), row.targetHarvestDate];
+      const stock = [row.stockingMethod ?? (row.stockedCount === null ? 'weight' : 'quantity'), String(row.stockedWeightKg ?? '')];
+      if (row.harvestEvents?.length) row.harvestEvents.forEach((event) => lines.push([...group, event.harvestDate, event.harvestType, String(event.fishCount ?? ""), String(event.weightKg), String(event.pricePerKg ?? ""), event.pricePerKg === null ? "" : String(Number(event.weightKg) * Number(event.pricePerKg)), ...stock]));
+      else lines.push([...group, row.actualHarvestDate || "", row.actualHarvestDate ? "complete" : "", "", String(row.harvestedKg ?? ""), String(row.sellingPrice ?? ""), row.sellingPrice === null ? "" : String(Number(row.harvestedKg || 0) * Number(row.sellingPrice)), ...stock]);
     });
     const csv = lines.map((line) => line.map(csvCell).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));

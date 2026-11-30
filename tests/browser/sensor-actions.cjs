@@ -97,7 +97,7 @@ async function main() {
       await page.setViewportSize({ width, height: 920 });
       scenario = 'fish-comparison';
       await page.goto(url);
-      await turbidity.getByText('~22.50 NTU', { exact: true }).waitFor();
+      await turbidity.getByText('22.50 NTU', { exact: true }).waitFor();
       await turbidity.getByText('Safe', { exact: true }).waitFor();
       await turbidity.getByText('Live', { exact: true }).waitFor();
       assert.equal(await turbidity.getAttribute('aria-description'), 'Approximate sensor NTU');
@@ -109,7 +109,7 @@ async function main() {
       await comparison.getByText('Preliminary match', { exact: true }).waitFor();
       await comparison.getByRole('progressbar', { name: 'Bangus (Milkfish): 100% in-range match' }).waitFor();
       await comparison.getByText(/2\/4 parameters used · Missing: Dissolved Oxygen ·/).waitFor();
-      await comparison.getByText('~22.50 NTU', { exact: true }).waitFor();
+      await comparison.getByText('22.50 NTU', { exact: true }).waitFor();
       await comparison.getByText('Not scored', { exact: true }).waitFor();
       await comparison.getByText(/Tied top matches/).waitFor();
       assert.equal(await page.getByText('Voltage-to-NTU calculator', { exact: true }).count(), 0);
@@ -124,17 +124,17 @@ async function main() {
     await page.getByRole('button', { name: 'English', exact: true }).click();
     scenario = 'extrapolated';
     await page.goto(url);
-    await turbidity.getByText('~61.79 NTU', { exact: true }).waitFor();
+    await turbidity.getByText('61.79 NTU', { exact: true }).waitFor();
     await turbidity.getByText('Warning', { exact: true }).waitFor();
     assert.doesNotMatch(await turbidity.innerText(), /reference|estimated|provisional/i);
     scenario = 'estimate-critical';
     await page.goto(url);
-    await turbidity.getByText('~110.00 NTU', { exact: true }).waitFor();
+    await turbidity.getByText('110.00 NTU', { exact: true }).waitFor();
     await turbidity.getByText('Critical', { exact: true }).waitFor();
     assert.equal(await section.getByRole('article', { name: 'Turbidity' }).count(), 0);
     scenario = 'custom-rule';
     await page.goto(url);
-    await turbidity.getByText('~22.50 NTU', { exact: true }).waitFor();
+    await turbidity.getByText('22.50 NTU', { exact: true }).waitFor();
     await turbidity.getByText('Safe', { exact: true }).waitFor();
     scenario = 'invalid-turbidity';
     await page.goto(url);
@@ -143,12 +143,12 @@ async function main() {
     assert.equal(await turbidity.getByText(/^(Safe|Warning|Critical)$/).count(), 0);
     scenario = 'calibrated-safe';
     await page.goto(url);
-    await turbidity.getByText('~50.00 NTU', { exact: true }).waitFor();
+    await turbidity.getByText('50.00 NTU', { exact: true }).waitFor();
     await turbidity.getByText('Live', { exact: true }).waitFor();
     await turbidity.getByText('Safe', { exact: true }).waitFor();
     scenario = 'calibrated-warning';
     await page.goto(url);
-    await turbidity.getByText('~134.00 NTU', { exact: true }).waitFor();
+    await turbidity.getByText('134.00 NTU', { exact: true }).waitFor();
     await turbidity.getByText('Critical', { exact: true }).waitFor();
     scenario = 'alerts';
     await page.goto(url);
@@ -159,7 +159,7 @@ async function main() {
       await section.getByText('No live sensor recommendation is available.').waitFor();
       assert.equal(await section.getByRole('article').count(), 0);
       if (scenario === 'stale') {
-        await turbidity.getByText('~61.79 NTU', { exact: true }).waitFor();
+        await turbidity.getByText('61.79 NTU', { exact: true }).waitFor();
         await turbidity.getByText('Stale', { exact: true }).waitFor();
         await turbidity.getByText('Not assessed', { exact: true }).waitFor();
         assert.equal(await turbidity.getByText(/^(Safe|Warning|Critical)$/).count(), 0);

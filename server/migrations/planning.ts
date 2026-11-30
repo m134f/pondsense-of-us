@@ -1,6 +1,8 @@
 import type { Pool } from 'mysql2/promise';
+import { migrateHarvestStocking } from './harvestStocking';
 
 export async function migratePlanning(db: Pool) {
+  await migrateHarvestStocking(db);
   // Additive, restart-safe changes; existing batches and readings retain their identities.
   for (const statement of [
     'ALTER TABLE harvest_batches ADD COLUMN notes VARCHAR(1000) NULL',

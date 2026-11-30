@@ -81,12 +81,23 @@ test('provision, restricted first login, password change, reset and API authoriz
     assert.equal(changed.status,200);const current=changed.headers.get('set-cookie')!.split(';')[0];
     assert.equal((await request('/readings','GET',undefined,temporary)).status,403);
     assert.equal((await request('/readings','GET',undefined,current)).status,200);
+    const denied = await request('/owner/password', 'POST', { currentPassword: 'a new strong password', newPassword: 'another strong password' }, current);
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).message, 'Password resets are handled by your administrator.');
+    assert.equal(await bcrypt.compare('a new strong password', users.get(id)!.password_hash), true);
     users.get(id)!.account_status='SUSPENDED';assert.equal((await request('/readings','GET',undefined,current)).status,403);users.get(id)!.account_status='ACTIVE';
     assignments.delete(id);assert.equal((await request('/readings','GET',undefined,current)).status,403);assignments.set(id,{id:100+id,name:'Cuyab',deviceId:null});
     const reset=await request(`/admin/owners/${id}/reset-password`,'POST',{},admin);assert.equal(reset.status,200);
+    const resetCredentials = await reset.json();
     assert.equal((await request('/readings','GET',undefined,current)).status,403);
     users.get(id)!.temporary_password_expires_at=new Date(Date.now()-1);
     assert.equal((await request('/session','GET',undefined,await cookie(id))).status,403);
+    const afterReset = await cookie(id);
+    const replacement = { currentPassword: resetCredentials.temporaryPassword, newPassword: 'owner password after reset' };
+    assert.equal((await request('/owner/password', 'POST', replacement, afterReset)).status, 403);
+    users.get(id)!.temporary_password_expires_at = new Date(Date.now() + 60_000);
+    assert.equal((await request('/owner/password', 'POST', replacement, afterReset)).status, 200);
+    assert.equal((await request('/owner/password', 'POST', replacement, afterReset)).status, 403);
     assert.ok(audits.length>=2);assert.ok(audits.every(row=>!JSON.stringify(row).includes(data.temporaryPassword)));
     assert.equal((await request('/v1/sensors/measurements','POST',{})).status,401);
   } finally {await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));}

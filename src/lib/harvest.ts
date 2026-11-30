@@ -1,15 +1,50 @@
-export type HarvestCountRecord = { deadCount: number };
+export type StockingMethod = 'quantity' | 'weight';
+export type HarvestCountRecord = { deadCount: number | null; deadWeightKg?: number | null };
 export type HarvestFishRecord = { fishCount: number | null };
 
+export const harvestCountMax = 1_000_000_000;
+export const harvestStockKgMax = 1_000_000_000;
+
+function positiveMeasure(value: unknown, pattern: RegExp, max: number) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  if (!pattern.test(String(value))) return null;
+  const amount = Number(value);
+  return amount > 0 && amount <= max ? amount : null;
+}
+
+export const positiveFishCount = (value: unknown) => positiveMeasure(value, /^\d+$/, harvestCountMax);
+export const positiveStockKg = (value: unknown) => positiveMeasure(value, /^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/, harvestStockKgMax);
+
+export function stockedAmount(input: { stockingMethod?: unknown; stockedCount?: unknown; stockedWeightKg?: unknown }) {
+  const method = input.stockingMethod === undefined ? 'quantity' : input.stockingMethod;
+  const blank = (value: unknown) => value == null || value === '';
+  if (method === 'quantity' && blank(input.stockedWeightKg)) {
+    const stockedCount = positiveFishCount(input.stockedCount);
+    return stockedCount === null ? null : { stockedCount, stockedWeightKg: null };
+  }
+  if (method === 'weight' && blank(input.stockedCount)) {
+    const stockedWeightKg = positiveStockKg(input.stockedWeightKg);
+    return stockedWeightKg === null ? null : { stockedCount: null, stockedWeightKg };
+  }
+  return null;
+}
+
 export function harvestStock(
-  stockedCount: number,
+  stockedCount: number | null,
   mortalities: HarvestCountRecord[],
-  harvests: HarvestFishRecord[]
+  harvests: HarvestFishRecord[],
+  closed = false
 ) {
-  const dead = mortalities.reduce((sum, record) => sum + Number(record.deadCount), 0);
-  const harvested = harvests.reduce((sum, record) => sum + Number(record.fishCount || 0), 0);
-  const stocked = Number(stockedCount);
-  return { stocked, dead, harvested, remaining: Math.max(0, stocked - dead - harvested), uncounted: harvests.filter(record => record.fishCount == null).length };
+  const dead = mortalities.reduce((sum, record) => sum + Number(record.deadCount ?? 0), 0);
+  const harvested = harvests.reduce((sum, record) => sum + Number(record.fishCount ?? 0), 0);
+  const deathWeights = mortalities.flatMap(record => record.deadWeightKg == null ? [] : [record.deadWeightKg]);
+  const deadWeightKg = deathWeights.length ? deathWeights.reduce((sum, kg) => sum + Math.round(kg * 1000), 0) / 1000 : null;
+  const stocked = positiveFishCount(stockedCount);
+  const remaining = stocked === null ? null : Math.max(0, stocked - dead - harvested);
+  const uncounted = harvests.filter(record => record.fishCount == null).length + mortalities.filter(record => record.deadCount == null).length;
+  const survival = stocked === null || uncounted > 0 || dead + harvested > stocked || (closed && remaining !== 0)
+    ? null : (stocked - dead) / stocked * 100;
+  return { stocked, dead, deadWeightKg, harvested, remaining, uncounted, survival };
 }
 
 export function estimatedRemainingStock(stockedCount: number, mortalities: HarvestCountRecord[], harvests: HarvestFishRecord[]) {

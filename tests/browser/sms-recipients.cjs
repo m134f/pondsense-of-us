@@ -12,6 +12,8 @@ async function main() {
     const errors = [];
     const writes = [];
     let passwordAttempts = 0;
+    let mustChangePassword = false;
+    let reviewed = true;
     const unexpected = [];
     page.on('pageerror', error => errors.push(error.stack));
     const owner = { id: 2, role: 'farmer', fullName: 'Fixture Farmer', phone: '+639111111111', accountStatus: 'ACTIVE', fishpenName: 'Fixture Pen' };
@@ -30,22 +32,23 @@ async function main() {
         return route.fulfill({ json: { fishpen } });
       }
       if (method === 'POST' && path === '/api/owner/password') {
+        assert.equal(mustChangePassword, true);
         passwordAttempts++;
-        return passwordAttempts === 1
-          ? route.fulfill({ status: 400, json: { message: 'Current password is incorrect.' } })
-          : route.fulfill({ json: { changed: true } });
+        if (passwordAttempts === 1) return route.fulfill({ status: 403, json: { message: 'Temporary password is incorrect.' } });
+        mustChangePassword = false;
+        return route.fulfill({ json: { changed: true } });
       }
       const responses = {
         '/api/admin/session': { admin: { id: 1, role: 'admin', fullName: 'Fixture Admin' } },
         '/api/admin/users': { users: [owner] },
         [smsPath]: { fishpen },
-        '/api/session': { user: { ...owner, mustChangePassword: false }, fishpenAssignment: assignment },
+        '/api/session': { user: { ...owner, mustChangePassword }, fishpenAssignment: assignment },
         '/api/fish-species': { profiles: [] },
         '/api/readings': { sessions: [] },
         '/api/sensors/latest': { telemetry: null, hardwareAssigned: false },
         '/api/sensors/trend': { readings: [] },
         '/api/sensors/devices': { devices: [] },
-        '/api/fishpen-sms': { fishpens: [{ id: fishpen.id, name: fishpen.name, owner_enabled: true, caretaker_phone: masked(fishpen.caretakerPhone), caretaker_enabled: fishpen.caretakerEnabled }], ownerPhone: masked(fishpen.ownerPhone), configured: false, policy: { reviewed: true, reference: 'Test fixture' } }
+        '/api/fishpen-sms': { fishpens: [{ id: fishpen.id, name: fishpen.name, owner_enabled: true, caretaker_phone: masked(fishpen.caretakerPhone), caretaker_enabled: fishpen.caretakerEnabled }], ownerPhone: masked(fishpen.ownerPhone), configured: false, policy: { reviewed, reference: 'Test fixture' } }
       };
       if (method === 'GET' && responses[path]) return route.fulfill({ json: responses[path] });
       unexpected.push(`${method} ${path}`);
@@ -54,6 +57,7 @@ async function main() {
     const noOverflow = locator => locator.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1);
     for (const width of [1440, 320]) {
       fishpen = initial;
+      reviewed = width === 1440;
       await page.setViewportSize({ width, height: 900 });
       await page.goto(new URL('/admin/users', base).href);
       await page.getByRole('button', { name: 'View', exact: true }).click();
@@ -87,38 +91,53 @@ async function main() {
       await dialog.locator('.swal2-toast.swal2-icon-success').getByText('SMS recipients saved. No message was sent.').waitFor();
       assert.equal(await noOverflow(dialog), true);
 
-      await page.goto(new URL('/profile', base).href);
-      const sms = page.locator('details').filter({ has: page.getByText('SMS Notifications', { exact: true }) });
+      await page.goto(new URL('/profile/device-sms', base).href);
+      const sms = page.getByRole('region', { name: 'SMS Notifications' });
       await sms.getByText('**** 4321 (Enabled)', { exact: true }).waitFor();
       await sms.getByText('**** 4444 (Enabled)', { exact: true }).waitFor();
       await page.getByText('Fishpen operator', { exact: true }).waitFor();
+      await sms.getByText(reviewed ? 'Unavailable' : 'Pending review', { exact: true }).waitFor();
       assert.ok(!(await sms.textContent()).includes(fishpen.ownerPhone));
       assert.ok(!(await sms.textContent()).includes(fishpen.caretakerPhone));
       assert.equal(await sms.locator('input, button').count(), 0);
       assert.equal(await noOverflow(sms), true);
-      await page.getByText('Change password', { exact: true }).click();
-      await page.getByLabel('Current password', { exact: true }).waitFor();
-      if (width === 1440) {
-        await page.getByLabel('Current password', { exact: true }).fill('fixture-current');
-        await page.getByLabel('New password', { exact: true }).fill('fixture-new-pass');
-        await page.getByLabel('Confirm new password', { exact: true }).fill('fixture-new-pass');
-        await page.getByRole('button', { name: 'Save new password' }).click();
-        await page.getByRole('alert').filter({ hasText: 'Current password is incorrect.' }).waitFor();
-        await page.locator('.swal2-toast.swal2-icon-error').getByText('Password change not confirmed.').waitFor();
-        assert.equal(await page.locator('.swal2-toast.swal2-icon-success').count(), 0);
-        await page.getByRole('button', { name: 'Save new password' }).click();
-        await page.locator('.swal2-toast').getByText('Password changed.', { exact: true }).waitFor();
-      }
       const profile = page.getByRole('main');
-      await profile.getByRole('button', { name: 'Filipino', exact: true }).click();
-      await page.getByText('Makipag-ugnayan sa admin para baguhin ang mga tatanggap ng SMS.', { exact: true }).waitFor();
-      await profile.getByRole('button', { name: 'English', exact: true }).click();
+      await profile.getByText('Password resets are handled by your administrator.', { exact: true }).waitFor();
+      assert.equal(await profile.getByText('Change password', { exact: true }).count(), 0);
+      assert.equal(await profile.getByRole('group', { name: 'Language', exact: true }).count(), 0);
+      assert.equal(await passwordAttempts, 0);
+      const device = page.locator('.farmer-device-settings');
+      assert.ok(await device.evaluate(el => document.activeElement === el));
+      assert.ok(await noOverflow(profile));
+      if (width === 1440) {
+        const header = page.locator('.farmer-topbar');
+        await header.getByRole('button', { name: 'Filipino', exact: true }).click();
+        await profile.getByText('Admin ang nagre-reset ng password.', { exact: true }).waitFor();
+        await header.getByRole('button', { name: 'English', exact: true }).click();
+      } else {
+        const drawer = page.locator('.farmer-drawer');
+        await page.getByRole('button', { name: 'Open menu' }).click();
+        await drawer.getByRole('button', { name: 'Filipino', exact: true }).click();
+        await profile.getByText('Makipag-ugnayan sa admin para baguhin ang mga tatanggap ng SMS.', { exact: true }).waitFor();
+        await drawer.getByRole('button', { name: 'English', exact: true }).click();
+        await page.keyboard.press('Escape');
+      }
     }
+    mustChangePassword = true;
+    await page.goto(new URL('/profile', base).href);
+    await page.getByRole('heading', { name: 'Change your temporary password' }).waitFor();
+    await page.getByLabel('Current temporary password', { exact: true }).fill('fixture-current');
+    await page.getByLabel('New password', { exact: true }).fill('fixture-new-pass');
+    await page.getByLabel('Confirm new password', { exact: true }).fill('fixture-new-pass');
+    await page.getByRole('button', { name: 'Save new password' }).click();
+    await page.getByRole('alert').filter({ hasText: 'Temporary password is incorrect.' }).waitFor();
+    await page.getByRole('button', { name: 'Save new password' }).click();
+    await page.waitForURL('**/dashboard');
     assert.deepEqual(writes, [1440, 320].map(() => [smsPath, { fishpenId: assignment.id, ownerAlertPhone: '0914 444 4444', caretakerPhone: '09987654321', caretakerEnabled: true, consentConfirmed: true }]));
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
     assert.equal(passwordAttempts, 2);
-    console.log('SMS recipient UI checks passed on desktop and mobile.');
+    console.log('Farmer Account, SMS recipient settings and temporary password checks passed on desktop and mobile.');
   } finally { await browser.close(); }
 }
 

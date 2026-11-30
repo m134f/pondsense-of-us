@@ -28,6 +28,8 @@ Farmers can open Harvests to record stocked batches, planned harvest dates, actu
 
 Opted-in harvest reminders are checked at backend startup and hourly while the backend is running. Render Free sleeps when idle, so scheduled checks do not run while it is asleep. A reminder may be delayed until a later startup or hourly check, and a date-specific reminder may be missed if that date has already passed. Existing reminder eligibility and database deduplication still apply. No keep-alive requests or external scheduler are used.
 
+Before deploying weight-based stocking to an existing database, back it up and run `npm run db:migrate:harvest-stocking` against the intended database. The repeatable migration only allows legacy count columns to be null and adds separate decimal weight columns; it does not rewrite historical rows or convert units. Do not import the starter schema into production. Local database preparation already applies this migration.
+
 Full-stack capstone project for **A Digital Decision Support System for Fish Pond Management**.
 
 ## Tech Stack From The Paper

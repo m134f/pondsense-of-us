@@ -1,26 +1,31 @@
 import { useState } from 'react';
-import { KeyRound, Link2, Plus, Unlink2 } from 'lucide-react';
+import { ArrowLeftRight, ChevronRight, Cpu, History, KeyRound, Plus, Settings, Unlink2 } from 'lucide-react';
 import { apiJson } from '../lib/api';
-import { confirmAction, showErrorToast, showSuccessToast } from '../lib/actionAlerts';
-import { AdminBadge, AdminDetails, AdminHeading, AdminLoad, AdminRefresh, AdminTable, DeviceKeyOnce, adminTime, useAdminResource } from './AdminControls';
+import { confirmAction, showErrorToast } from '../lib/actionAlerts';
+import { AdminBadge, AdminDetails, AdminLoad, DeviceKeyOnce, adminTime, useAdminResource } from './AdminControls';
 import { DeviceRecords } from './AdminRecords';
 
 export type HardwareRow = {
   id: number; chipId: string; name: string; farmer: string | null; fishpen: string | null;
-  assignmentId: string | null; lastUpload: string | null; credentialDeviceId: number; active: number;
+  assignmentId: string | null; fishpenId?: number | null; lastUpload: string | null; credentialDeviceId: number; active: number;
   status: 'Online' | 'Offline' | 'Never Connected' | 'Unassigned' | 'Paused';
 };
+export type HardwareInventory = { hardware: HardwareRow[]; uploadsEnabled: boolean };
 type Target = { ownerId: number; farmer: string; fishpenId: number; fishpen: string };
 type IssuedKey = { hardwareId: number; deviceKey: string };
 
-export function SharedHardware() {
-  const resource = useAdminResource<{ hardware: HardwareRow[]; uploadsEnabled: boolean }>('/api/admin/hardware', 15_000);
+export function MonitoringDevice({ resource }: { resource: ReturnType<typeof useAdminResource<HardwareInventory>> }) {
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [registering, setRegistering] = useState(false);
   const [assigning, setAssigning] = useState<HardwareRow | null>(null);
   const [history, setHistory] = useState<HardwareRow | null>(null);
-  const [key, setKey] = useState<IssuedKey | null>(null);
+  const [key, setKey] = useState<(IssuedKey & { notice: string }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const devices = resource.data?.hardware ?? [];
+  const board = devices.find(row => row.id === selectedId) ?? devices.find(row => row.active && row.assignmentId)
+    ?? devices.find(row => row.active) ?? devices[0];
+  const status = resource.error ? 'Unavailable' : board?.status;
   async function change(row: HardwareRow, action: 'unassign' | 'key', source: HTMLElement) {
     if (busy) return;
     const unassign = action === 'unassign';
@@ -41,51 +46,75 @@ export function SharedHardware() {
         setMessage(result.error || text);
         void showErrorToast(text);
       } else if (result.data?.deviceKey) {
-        setKey(result.data);
-        void showSuccessToast('Hardware key replaced.');
+        setKey({ ...result.data, notice: 'Hardware key replaced.' });
       } else {
-        void showSuccessToast('Hardware unassigned.');
+        setMessage('Hardware unassigned.');
       }
       void resource.refresh();
     } finally { setBusy(false); }
   }
-  return <>
-    <AdminHeading title="ESP32 Devices">
-      <div className="admin-actions">
-        <AdminRefresh busy={resource.busy} refresh={resource.refresh} />
-        <button type="button" className="primary-button" onClick={() => setRegistering(true)}><Plus size={16} aria-hidden="true" /> Register Hardware</button>
+  return <section className="admin-panel admin-monitoring-device" aria-labelledby="monitoring-device-title">
+    <header className="admin-section-heading">
+      <div className="admin-monitoring-title">
+        <Cpu size={22} aria-hidden="true" />
+        <div><h2 id="monitoring-device-title">Monitoring Device</h2>
+          <p className="admin-muted">{board?.name ?? 'ESP32 Water Quality Monitor'}</p></div>
       </div>
-    </AdminHeading>
-    {message && <p role="status">{message}</p>}
-    {resource.data?.uploadsEnabled === false && <p className="admin-muted">Shared uploads are paused. Existing monitors keep their current farmer assignments.</p>}
-    <section className="admin-panel">
+      {status && <AdminBadge tone={status === 'Online' ? 'good' : ['Offline', 'Paused'].includes(status) ? 'warning' : 'neutral'}>{status}</AdminBadge>}
+    </header>
+    {message && <p className="admin-muted" role="status">{message}</p>}
+    {resource.data?.uploadsEnabled === false && <p className="admin-muted">Shared uploads are paused.</p>}
       <AdminLoad resource={resource} />
-      {resource.data && <AdminTable label="Registered hardware" headings={['Hardware name', 'ESP32 Hardware ID', 'Assigned farmer', 'Assigned fishpen', 'Connection status', 'Last successful upload', 'Actions']}
-        empty="No physical hardware registered yet." rows={resource.data.hardware.map(row => ({ id: row.id, cells: [
-          <button type="button" className="admin-detail-link" onClick={() => setHistory(row)}>{row.name}</button>, row.chipId,
-          row.farmer ?? 'Unassigned', row.fishpen ?? 'Unassigned',
-          <AdminBadge tone={row.status === 'Online' ? 'good' : row.status === 'Offline' ? 'warning' : 'neutral'}>{resource.error ? 'Unavailable' : row.status}</AdminBadge>,
-          adminTime(row.lastUpload) ?? 'None for current assignment',
-          <div className="admin-actions">
-            {row.assignmentId
-              ? <button type="button" className="soft-button" disabled={busy || !!resource.error} onClick={event => void change(row, 'unassign', event.currentTarget)}><Unlink2 size={15} aria-hidden="true" /> Unassign Hardware</button>
-              : <button type="button" className="soft-button" disabled={busy || !!resource.error || !row.active} onClick={() => setAssigning(row)}><Link2 size={15} aria-hidden="true" /> Assign Hardware</button>}
-            <button type="button" className="soft-button" disabled={busy || !!resource.error} onClick={event => void change(row, 'key', event.currentTarget)}><KeyRound size={15} aria-hidden="true" /> Replace Key</button>
-          </div>
-        ] }))} />}
-    </section>
+    {devices.length > 1 && <label className="admin-monitoring-picker">Registered device
+      <select value={board?.id ?? ''} onChange={event => { setSelectedId(Number(event.target.value)); setMessage(''); }}>
+        {devices.map(row => <option key={row.id} value={row.id}>{row.name} (#{row.id})</option>)}
+      </select>
+    </label>}
+    {board ? <>
+      <dl className="admin-monitoring-facts">
+        <div><dt>Assigned farmer</dt><dd>{board.farmer ?? 'Unassigned'}</dd></div>
+        <div><dt>Assigned fishpen</dt><dd>{board.fishpen ?? 'Unassigned'}</dd></div>
+        <div><dt>Last successful upload</dt><dd>{board.lastUpload && adminTime(board.lastUpload)
+          ? <time dateTime={board.lastUpload}>{adminTime(board.lastUpload)}</time> : 'None for current assignment'}</dd></div>
+        <div><dt>Registered hardware</dt><dd>{devices.length} {devices.length === 1 ? 'device' : 'devices'}</dd></div>
+      </dl>
+      <div className="admin-actions admin-monitoring-actions">
+        <button type="button" className="primary-button" disabled={busy || !!resource.error || !board.active} onClick={() => { setMessage(''); setAssigning(board); }}>
+          <ArrowLeftRight size={16} aria-hidden="true" /> {board.assignmentId ? 'Change Assignment' : 'Assign Device'}
+        </button>
+        <button type="button" className="soft-button" onClick={() => setHistory(board)}><History size={16} aria-hidden="true" /> View upload history</button>
+      </div>
+    </> : resource.data && <p className="admin-empty">No monitoring device registered.</p>}
+    {resource.data && <details className="admin-monitoring-advanced">
+      <summary><Settings size={16} aria-hidden="true" /> Advanced Device Settings <ChevronRight size={16} aria-hidden="true" /></summary>
+      {board && <p className="admin-muted">ESP32 Hardware ID: <code>{board.chipId}</code></p>}
+      <div className="admin-actions">
+        <button type="button" className="soft-button" disabled={busy || !!resource.error} onClick={() => { setMessage(''); setRegistering(true); }}>
+          <Plus size={16} aria-hidden="true" /> Register Hardware
+        </button>
+        {board && <button type="button" className="soft-button" disabled={busy || !!resource.error} onClick={event => void change(board, 'key', event.currentTarget)}>
+          <KeyRound size={15} aria-hidden="true" /> Replace Key
+        </button>}
+        {board?.assignmentId && <button type="button" className="soft-button admin-danger-button" disabled={busy || !!resource.error} onClick={event => void change(board, 'unassign', event.currentTarget)}>
+          <Unlink2 size={15} aria-hidden="true" /> Unassign Hardware
+        </button>}
+      </div>
+    </details>}
     {registering && <Registration allowAdoption={resource.data?.uploadsEnabled === true} close={() => setRegistering(false)} onSave={issued => {
-      setRegistering(false); if (issued.deviceKey) setKey(issued);
-      void showSuccessToast(issued.deviceKey ? 'Hardware registered.' : 'Existing board registered. Its key is unchanged.');
+      setRegistering(false); setSelectedId(issued.hardwareId);
+      if (issued.deviceKey) setKey({ ...issued, notice: 'Hardware registered.' });
+      else setMessage('Existing board registered. Its key is unchanged.');
       void resource.refresh();
     }} />}
     {assigning && <Assignment row={assigning} close={() => setAssigning(null)} onSave={() => {
-      setAssigning(null); void showSuccessToast(resource.data?.uploadsEnabled === false
+      setAssigning(null); setMessage(resource.data?.uploadsEnabled === false
         ? 'Assignment saved. Shared uploads are paused.' : 'Hardware assigned. Waiting for its first upload at this fishpen.'); void resource.refresh();
     }} />}
     {history && <AdminDetails title={history.name} close={() => setHistory(null)}><DeviceRecords deviceId={history.credentialDeviceId} /></AdminDetails>}
-    {key && <AdminDetails title="One-time hardware key" close={() => setKey(null)}><DeviceKeyOnce deviceId={key.hardwareId} value={key.deviceKey} label="Hardware" /></AdminDetails>}
-  </>;
+    {key && <AdminDetails title="One-time hardware key" close={() => setKey(null)}>
+      <p className="admin-muted" role="status">{key.notice}</p><DeviceKeyOnce deviceId={key.hardwareId} value={key.deviceKey} label="Hardware" />
+    </AdminDetails>}
+  </section>;
 }
 
 function Registration({ allowAdoption, close, onSave }: { allowAdoption: boolean; close: () => void; onSave: (result: IssuedKey) => void }) {
@@ -124,15 +153,19 @@ function Assignment({ row, close, onSave }: { row: HardwareRow; close: () => voi
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  return <AdminDetails title={`Assign ${row.name}`} close={close} locked={busy}>
+  const fishpens = targets.data?.fishpens.filter(pen => pen.fishpenId !== row.fishpenId) ?? [];
+  return <AdminDetails title={row.assignmentId ? 'Change Assignment' : 'Assign Device'} close={close} locked={busy}>
     <AdminLoad resource={targets} />
+    {row.assignmentId && <p className="admin-muted">Current assignment: {row.farmer ?? 'Unassigned'} / {row.fishpen ?? 'Unassigned'}. Previous readings and alerts stay with this fishpen.</p>}
+    {targets.data && !fishpens.length && <p className="admin-empty">No other eligible fishpen is available.</p>}
     <form className="admin-form-grid" onSubmit={async event => {
       event.preventDefault();
-      const pen = targets.data?.fishpens.find(item => String(item.fishpenId) === selected);
+      const pen = fishpens.find(item => String(item.fishpenId) === selected);
       if (!pen || !confirmed || busy || targets.error) return;
       setBusy(true); setError('');
       const result = await apiJson(`/api/admin/hardware/${row.id}/assign`, { method: 'POST', body: JSON.stringify({
-        ownerId: pen.ownerId, fishpenId: pen.fishpenId, confirmedMoved: confirmed
+        ownerId: pen.ownerId, fishpenId: pen.fishpenId, confirmedMoved: confirmed,
+        ...(row.assignmentId ? { previousAssignmentId: row.assignmentId } : {})
       }) });
       setBusy(false);
       if (!result.error) onSave();
@@ -140,11 +173,11 @@ function Assignment({ row, close, onSave }: { row: HardwareRow; close: () => voi
     }}>
       <label>Farmer and fishpen<select required disabled={busy || !targets.data} value={selected} onChange={event => { setSelected(event.target.value); setConfirmed(false); }}>
         <option value="">Select fishpen</option>
-        {targets.data?.fishpens.map(pen => <option key={pen.fishpenId} value={pen.fishpenId}>{pen.farmer} / {pen.fishpen}</option>)}
+        {fishpens.map(pen => <option key={pen.fishpenId} value={pen.fishpenId}>{pen.farmer} / {pen.fishpen}</option>)}
       </select></label>
       <label className="hardware-check"><input type="checkbox" required disabled={!selected || busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
         The board and probes are physically at this fishpen.</label>
-      <button type="submit" className="primary-button" disabled={!confirmed || busy || !!targets.error}>Activate assignment</button>
+      <button type="submit" className="primary-button" disabled={!confirmed || busy || !!targets.error}>{row.assignmentId ? 'Transfer device' : 'Activate assignment'}</button>
     </form>
     {error && <p role="alert" className="admin-action-error">{error}</p>}
   </AdminDetails>;

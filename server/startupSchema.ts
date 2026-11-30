@@ -19,9 +19,9 @@ const requiredColumns = {
   sensor_telemetry: 'id device_id owner_user_id turbidity_raw turbidity_voltage turbidity_ntu temperature_c ph client_reading_id sampled_at water_contact_confirmed recorded_at hardware_id fishpen_id assignment_id dissolved_oxygen',
   public_monitoring: 'id device_id',
   owner_fishpen_assignments: 'owner_user_id fishpen_id updated_by updated_at',
-  harvest_batches: 'id owner_user_id species stocking_date stocked_count target_harvest_date actual_harvest_date harvested_kg selling_price fishpen_name target_weight_g reminder_sms notes sensor_device_id fishpen_id created_at',
+  harvest_batches: 'id owner_user_id species stocking_date stocked_count stocked_weight_kg target_harvest_date actual_harvest_date harvested_kg selling_price fishpen_name target_weight_g reminder_sms notes sensor_device_id fishpen_id created_at',
   harvest_samples: 'id batch_id sampled_at sample_size average_weight_g notes created_at',
-  harvest_mortalities: 'id batch_id mortality_date dead_count notes created_at',
+  harvest_mortalities: 'id batch_id mortality_date dead_count dead_weight_kg notes created_at',
   harvest_events: 'id batch_id harvest_type harvest_date fish_count weight_kg price_per_kg notes created_at',
   harvest_reminder_log: 'id batch_id reminder_day target_date sms_status created_at',
   harvest_observations: 'id batch_id observed_at category notes created_at',
@@ -39,7 +39,8 @@ const requiredColumns = {
 const nullableColumns = {
   water_readings: 'ph temperature turbidity ammonia dissolved_oxygen status',
   sensor_telemetry: 'owner_user_id turbidity_ntu temperature_c ph client_reading_id sampled_at hardware_id fishpen_id assignment_id dissolved_oxygen',
-  harvest_batches: 'actual_harvest_date',
+  harvest_batches: 'actual_harvest_date stocked_count stocked_weight_kg',
+  harvest_mortalities: 'dead_count dead_weight_kg',
   sms_fishpens: 'owner_alert_phone'
 };
 
