@@ -39,6 +39,7 @@ export type AlertItem = {
 };
 
 export type SessionRecord = { [K in keyof WaterParams]: number | null } & {
+  syncedAt?: string;
   inputMode?: 'manual' | 'sensor';
   turbidityEstimated?: boolean;
   turbidityVoltage?: number | null;

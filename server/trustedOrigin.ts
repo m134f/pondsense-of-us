@@ -19,7 +19,7 @@ export function trustedOrigins(): string[] {
 }
 
 const deviceUploads = new Set(['/v1/sensors/measurements', '/v1/sensors/turbidity', '/v1/sensors/data', '/sensor/readings',
-  '/v2/hardware/assignment', '/v2/hardware/readings']);
+  '/v2/hardware/assignment', '/v2/hardware/readings', '/v2/hardware/sync']);
 
 export function isDeviceUpload(req: Request) {
   return req.method === 'POST' && deviceUploads.has(req.path);

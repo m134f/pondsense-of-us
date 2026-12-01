@@ -31,10 +31,10 @@ export async function planningContext(db: Pool, owner: number, batchId = 0, now 
   const [sensor] = snapshot || (shared && !assignmentId) ? [[]] : shared ? await db.query<RowDataPacket[]>(
     `SELECT t.*, DATE_FORMAT(t.sampled_at, '%Y-%m-%dT%H:%i:%sZ') AS sampled_iso FROM sensor_telemetry t
      JOIN hardware_assignments a ON a.id = t.assignment_id AND a.ended_at IS NULL
-     WHERE t.owner_user_id = ? AND t.assignment_id = ? AND t.water_contact_confirmed = TRUE
+     WHERE t.owner_user_id = ? AND t.assignment_id = ? AND t.water_contact_confirmed = TRUE AND t.synced_at IS NULL
      ORDER BY t.sampled_at DESC, t.id DESC LIMIT 1`, [owner, assignmentId]) : await db.query<RowDataPacket[]>(
     `SELECT t.* FROM sensor_telemetry t JOIN sensor_devices d ON d.id = t.device_id
-     WHERE t.owner_user_id = ? AND d.owner_user_id = ? AND d.is_active = 1 AND t.water_contact_confirmed = TRUE ${batch ? 'AND t.device_id = ?' : ''}
+     WHERE t.owner_user_id = ? AND d.owner_user_id = ? AND d.is_active = 1 AND t.water_contact_confirmed = TRUE AND t.synced_at IS NULL ${batch ? 'AND t.device_id = ?' : ''}
      ORDER BY COALESCE(t.sampled_at, t.recorded_at) DESC, t.id DESC LIMIT 1`, batch ? [owner, owner, batch.sensor_device_id || 0] : [owner, owner]);
   const telemetry = sensor[0];
   if (telemetry) {

@@ -18,7 +18,7 @@ test('trend SQL returns real bucket snapshots, bounds by Manila time, and keeps 
       await db.query(`CREATE TABLE sensor_telemetry (
         id INT PRIMARY KEY, device_id INT, owner_user_id INT, sampled_at DATETIME NULL, recorded_at DATETIME,
         water_contact_confirmed BOOLEAN, assignment_id VARCHAR(32), turbidity_raw INT, turbidity_voltage DECIMAL(7,3),
-        turbidity_ntu DECIMAL(8,2), temperature_c DECIMAL(5,2), ph DECIMAL(4,2), dissolved_oxygen DECIMAL(5,2)
+        turbidity_ntu DECIMAL(8,2), temperature_c DECIMAL(5,2), ph DECIMAL(4,2), dissolved_oxygen DECIMAL(5,2), synced_at DATETIME(3)
       )`);
       await db.query("INSERT INTO sensor_devices VALUES (1, 1, 'First board'), (2, 2, 'Second board'), (3, 1, 'Alternate board')");
       const readings: Array<[number, number, number, string | null, boolean]> = [
@@ -37,6 +37,7 @@ test('trend SQL returns real bucket snapshots, bounds by Manila time, and keeps 
       ];
       for (let i = 0; i < 80; i++) readings.push([100 + i, 1, 1, `2026-11-23 16:0${Math.floor(i / 60) + 7}:${String(i % 60).padStart(2, '0')}`, true]);
       await db.query(`INSERT INTO sensor_telemetry (id, device_id, owner_user_id, sampled_at, water_contact_confirmed) VALUES ?`, [readings]);
+      await db.query("UPDATE sensor_telemetry SET synced_at = '2026-11-23 17:00:00' WHERE id = 12");
       const now = Date.parse('2026-11-23T16:30:00Z');
       const ids = async (days: 1 | 7 | 30, legacyDeviceId?: number) => {
         const [rows] = await loadSensorTrend(db, { ownerId: 1, legacyDeviceId }, days, now);
@@ -48,6 +49,7 @@ test('trend SQL returns real bucket snapshots, bounds by Manila time, and keeps 
       assert.deepEqual(await ids(30), [1, 2, 3, 12]);
       const [rows] = await loadSensorTrend(db, { ownerId: 1 }, 7, now);
       assert.equal(rows[2].sampled_iso, '2026-11-23T16:20:00Z');
+      assert.equal(rows[2].synced_iso, '2026-11-23T17:00:00Z');
       assert.equal(rows[2].dissolved_oxygen, null);
     } finally {
       try {

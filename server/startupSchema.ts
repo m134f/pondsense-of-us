@@ -16,7 +16,7 @@ const requiredColumns = {
   sensor_devices: 'id device_name api_key_hash owner_user_id pairing_code_hash pairing_expires_at is_active last_seen_at created_at',
   registered_hardware: 'id name chip_id credential_device_id created_at',
   hardware_assignments: 'id hardware_id owner_user_id fishpen_id fishpen_name started_at ended_at active_hardware_id active_fishpen_id',
-  sensor_telemetry: 'id device_id owner_user_id turbidity_raw turbidity_voltage turbidity_ntu temperature_c ph client_reading_id sampled_at water_contact_confirmed recorded_at hardware_id fishpen_id assignment_id dissolved_oxygen',
+  sensor_telemetry: 'id device_id owner_user_id turbidity_raw turbidity_voltage turbidity_ntu temperature_c ph client_reading_id sampled_at water_contact_confirmed recorded_at hardware_id fishpen_id assignment_id dissolved_oxygen synced_at',
   public_monitoring: 'id device_id',
   owner_fishpen_assignments: 'owner_user_id fishpen_id updated_by updated_at',
   harvest_batches: 'id owner_user_id species stocking_date stocked_count stocked_weight_kg target_harvest_date actual_harvest_date harvested_kg selling_price fishpen_name target_weight_g reminder_sms notes sensor_device_id fishpen_id created_at',
@@ -67,6 +67,7 @@ const requiredUniqueKeys = {
 
 const newSharedTables = new Set(['registered_hardware', 'hardware_assignments']);
 const newSharedColumns = new Set([
+  'sensor_telemetry.synced_at',
   'sensor_telemetry.hardware_id', 'sensor_telemetry.fishpen_id', 'sensor_telemetry.assignment_id', 'sensor_telemetry.dissolved_oxygen',
   'sms_critical_state.assignment_id', 'sms_critical_notifications.assignment_id'
 ]);

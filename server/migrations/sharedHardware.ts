@@ -26,6 +26,7 @@ export async function migrateSharedHardware(db: Pool) {
     FOREIGN KEY (fishpen_id) REFERENCES sms_fishpens(id))`);
   for (const [table, columns] of [
     ['sensor_telemetry', {
+      synced_at: 'DATETIME(3) NULL',
       hardware_id: 'INT NULL REFERENCES registered_hardware(id)',
       fishpen_id: 'INT NULL REFERENCES sms_fishpens(id)',
       assignment_id: 'CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL REFERENCES hardware_assignments(id)',

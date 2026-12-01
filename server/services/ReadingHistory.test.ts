@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import mysql, { type RowDataPacket } from 'mysql2/promise';
+import mysql, { type Pool, type RowDataPacket } from 'mysql2/promise';
 import { loadReadingHistory, readingHistoryBounds } from './ReadingHistory';
 
 test('reading date bounds reject malformed or repeated params and use an exclusive PHT end', () => {
@@ -11,6 +11,26 @@ test('reading date bounds reject malformed or repeated params and use an exclusi
   assert.deepEqual(readingHistoryBounds('2026-11-28', '2026-11-28')?.map(d => d.toISOString()), [
     '2026-11-27T16:00:00.000Z', '2026-11-28T16:00:00.000Z'
   ]);
+});
+
+test('shared hardware history uses UTC for measured time and date filtering', async () => {
+  const bounds = readingHistoryBounds('2026-12-02', '2026-12-02');
+  assert.ok(bounds);
+  const db = {
+    execute: async (_sql: string, parameters: unknown[]) => {
+      assert.deepEqual(parameters, [2, ...bounds, 2, '2026-12-01 16:00:00.000', '2026-12-02 16:00:00.000', ...bounds]);
+      return [[{
+        id: 'sensor-76',
+        input_mode: 'sensor',
+        recorded_at: new Date('2026-12-01T16:44:23+08:00'),
+        recorded_utc: '2026-12-01T16:44:23.000000Z',
+        synced_at: '2026-12-01T16:46:35Z'
+      }], []];
+    }
+  } as unknown as Pick<Pool, 'execute'>;
+  const [row] = await loadReadingHistory(db, 2, bounds);
+  assert.equal(row.recordedAt, '2026-12-01T16:44:23.000Z');
+  assert.equal(row.syncedAt, '2026-12-01T16:46:35Z');
 });
 
 const port = Number(process.env.READING_HISTORY_TEST_PORT);
@@ -27,7 +47,7 @@ test('database applies range before row limits and retains farmer and water-cont
     await conn.query('CREATE TEMPORARY TABLE hardware_assignments (id INT PRIMARY KEY, fishpen_name VARCHAR(100))');
     await conn.query(`CREATE TEMPORARY TABLE sensor_telemetry (id INT PRIMARY KEY, owner_user_id INT, fishpen_id INT, assignment_id INT, sampled_at DATETIME,
       recorded_at DATETIME, ph DECIMAL(4,2), temperature_c DECIMAL(5,2), dissolved_oxygen DECIMAL(5,2), turbidity_ntu DECIMAL(8,2),
-      turbidity_voltage DECIMAL(5,3), turbidity_raw INT, water_contact_confirmed BOOLEAN)`);
+      turbidity_voltage DECIMAL(5,3), turbidity_raw INT, water_contact_confirmed BOOLEAN, synced_at DATETIME)`);
     await conn.query('INSERT INTO water_readings (user_id,input_mode,recorded_at) VALUES ?', [[
       [2, 'manual', '2026-11-27 15:59:59'], [2, 'manual', '2026-11-27 16:00:00'],
       [2, 'manual', '2026-11-28 16:00:00'], [3, 'manual', '2026-11-27 16:00:01'],

@@ -7,6 +7,7 @@ export type TrendParameter = typeof trendParameters[number];
 export const trendRanges = [1, 7, 30] as const;
 export type TrendRange = typeof trendRanges[number];
 export type TrendReading = {
+  syncedAt?: string | null;
   id: number;
   assignmentId?: string | null;
   sampledAt?: string | null;

@@ -23,7 +23,8 @@ export function loadSensorTrend(
     SELECT t.id, t.device_id, t.turbidity_raw, t.turbidity_voltage, t.turbidity_ntu,
            t.temperature_c, t.ph, t.dissolved_oxygen, t.assignment_id, d.device_name,
            DATE_FORMAT(t.recorded_at, '%Y-%m-%dT%H:%i:%sZ') AS received_iso,
-           DATE_FORMAT(t.sampled_at, '%Y-%m-%dT%H:%i:%sZ') AS sampled_iso
+           DATE_FORMAT(t.sampled_at, '%Y-%m-%dT%H:%i:%sZ') AS sampled_iso,
+           DATE_FORMAT(t.synced_at, '%Y-%m-%dT%H:%i:%sZ') AS synced_iso
     FROM ranked r
     JOIN sensor_telemetry t ON t.id = r.id
     JOIN sensor_devices d ON d.id = t.device_id

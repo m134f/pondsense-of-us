@@ -216,7 +216,9 @@ export function WaterQualityTrends({ now, lang }: { now: number; lang: Lang }) {
       <summary>{tl ? 'Talaan ng mga sukat' : 'View readings'}</summary>
       <div className="farmer-table-frame" tabIndex={0}>
         <table><thead><tr><th scope="col">{tl ? 'Oras (PHT)' : 'Time (PHT)'}</th>{shown.map(key => <th key={key} scope="col">{metadata[key][lang]}</th>)}</tr></thead>
-          <tbody>{rows.map(row => <tr key={row.time}><td>{stamp.format(row.time)}</td>{shown.map(key => <td key={key}>{label(row, key)}</td>)}</tr>)}</tbody></table>
+          <tbody>{rows.map((row, index) => <tr key={row.time}><td>{stamp.format(row.time)}
+            {points[index][1].syncedAt && <small className="block">{tl ? 'Offline - Na-sync' : 'Offline - Synced'}</small>}</td>
+            {shown.map(key => <td key={key}>{label(row, key)}</td>)}</tr>)}</tbody></table>
       </div>
     </details>}
   </section>;

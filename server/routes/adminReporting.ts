@@ -36,12 +36,12 @@ async function listDevices(db: Pool, cutoff: number) {
   const [rows] = await db.query<DeviceRow[]>(`SELECT d.id, d.device_name, d.owner_user_id, d.is_active, d.last_seen_at,
     u.full_name AS owner_name, p.id AS monitoring_fishpen_id, p.name AS fishpen_name,
     (SELECT MAX(t.recorded_at) FROM sensor_telemetry t WHERE t.device_id = d.id) AS last_reading_at,
-    (SELECT MAX(t.recorded_at) FROM sensor_telemetry t WHERE t.device_id = d.id AND t.owner_user_id = d.owner_user_id) AS current_upload_at,
+    (SELECT MAX(t.recorded_at) FROM sensor_telemetry t WHERE t.device_id = d.id AND t.owner_user_id = d.owner_user_id AND t.synced_at IS NULL) AS current_upload_at,
     (SELECT MIN(GREATEST(TIMESTAMPDIFF(SECOND, t.sampled_at, CURRENT_TIMESTAMP),
         TIMESTAMPDIFF(SECOND, t.recorded_at, CURRENT_TIMESTAMP)))
       FROM sensor_telemetry t WHERE t.device_id = d.id AND t.owner_user_id = d.owner_user_id
         AND t.recorded_at >= TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP) AND t.recorded_at <= CURRENT_TIMESTAMP
-        AND t.sampled_at <= CURRENT_TIMESTAMP AND t.water_contact_confirmed = TRUE) AS freshness_age
+        AND t.sampled_at <= CURRENT_TIMESTAMP AND t.water_contact_confirmed = TRUE AND t.synced_at IS NULL) AS freshness_age
     FROM sensor_devices d LEFT JOIN users u ON u.id = d.owner_user_id
     LEFT JOIN sms_fishpens p ON p.device_id = d.id AND p.owner_user_id = d.owner_user_id
       AND EXISTS (SELECT 1 FROM owner_fishpen_assignments a WHERE a.owner_user_id = d.owner_user_id AND a.fishpen_id = p.id)
@@ -108,7 +108,7 @@ export function adminReportingRouter(db: Pool | null, shared = false) {
     if (!db) return res.status(503).json({ message: 'Database is required.' });
     try {
       const [readings] = await db.query<RowDataPacket[]>(`SELECT t.id, t.device_id, d.device_name, u.full_name AS owner_name,
-        t.sampled_at, t.recorded_at, t.ph, t.temperature_c, t.turbidity_ntu, t.turbidity_voltage, t.turbidity_raw, t.water_contact_confirmed
+        t.sampled_at, t.recorded_at, t.synced_at, t.ph, t.temperature_c, t.turbidity_ntu, t.turbidity_voltage, t.turbidity_raw, t.water_contact_confirmed
         ${shared ? ', t.dissolved_oxygen, a.fishpen_name AS fishpen_at_upload' : ''}
         FROM sensor_telemetry t LEFT JOIN sensor_devices d ON d.id = t.device_id
         ${shared ? 'LEFT JOIN hardware_assignments a ON a.id = t.assignment_id' : ''}

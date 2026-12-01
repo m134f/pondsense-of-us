@@ -549,7 +549,7 @@ app.get("/api/sensors/latest", async (req, res) => {
        INNER JOIN sensor_devices AS device ON device.id = telemetry.device_id
        WHERE telemetry.owner_user_id = ? AND ${shared ? `device.is_active = 1 AND telemetry.assignment_id = ?
        AND EXISTS (SELECT 1 FROM hardware_assignments a WHERE a.id = telemetry.assignment_id AND a.ended_at IS NULL)` : 'device.owner_user_id = ? AND device.id = ?'}
-       AND telemetry.water_contact_confirmed = TRUE
+       AND telemetry.water_contact_confirmed = TRUE AND telemetry.synced_at IS NULL
        ORDER BY COALESCE(telemetry.sampled_at, telemetry.recorded_at) DESC, telemetry.id DESC
        LIMIT 1`,
       shared ? [auth.sub, res.locals.ownerFishpen.assignmentId] : [auth.sub, auth.sub, res.locals.ownerFishpen.deviceId || 0]
@@ -592,6 +592,7 @@ app.get("/api/sensors/trend", async (req, res) => {
     : await pool.execute<RowDataPacket[]>(
       `SELECT telemetry.id, telemetry.device_id, telemetry.turbidity_raw, telemetry.turbidity_voltage, telemetry.turbidity_ntu,
               telemetry.temperature_c, telemetry.ph, telemetry.dissolved_oxygen, telemetry.assignment_id, telemetry.recorded_at, telemetry.sampled_at, device.device_name,
+              DATE_FORMAT(telemetry.synced_at, '%Y-%m-%dT%H:%i:%sZ') AS synced_iso,
               DATE_FORMAT(telemetry.recorded_at, '%Y-%m-%dT%H:%i:%sZ') AS received_iso,
               DATE_FORMAT(telemetry.sampled_at, '%Y-%m-%dT%H:%i:%sZ') AS sampled_iso
        FROM sensor_telemetry AS telemetry
@@ -612,6 +613,7 @@ app.get("/api/sensors/trend", async (req, res) => {
       ...(shared ? { dissolvedOxygen: row.dissolved_oxygen === null ? null : Number(row.dissolved_oxygen), assignmentId: row.assignment_id } : {}),
       recordedAt: days || (shared && row.assignment_id) ? row.sampled_iso ?? row.received_iso : row.sampled_at ?? row.recorded_at,
       sampledAt: days || (shared && row.assignment_id) ? row.sampled_iso : row.sampled_at,
+      syncedAt: row.synced_iso ?? null,
       receivedAt: days || (shared && row.assignment_id) ? row.received_iso : row.recorded_at
     })) });
   } catch (error) {

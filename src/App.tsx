@@ -2263,7 +2263,8 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
   useEffect(() => { if (record && !detailDialog.current?.open) detailDialog.current?.showModal(); }, [record]);
   const detailLabel = lang === 'tl' ? 'Tingnan ang tala' : 'View record';
   const recordStatus = (status: AlertLevel | 'partial') => status === 'partial' ? (tl ? 'Bahagya' : 'Partial') : shortStatusText(status, lang);
-  const sourceLabel = (row: SessionRecord) => row.inputMode === 'manual' ? (tl ? 'Manu-manong pagsusuri' : 'Manual Analysis') : row.inputMode === 'sensor' ? (tl ? 'Tala ng sensor' : 'Sensor Reading') : (tl ? 'Di-tiyak ang pinagmulan' : 'Unknown source');
+  const sourceLabel = (row: SessionRecord) => row.syncedAt ? (tl ? 'Offline - Na-sync' : 'Offline - Synced')
+    : row.inputMode === 'manual' ? (tl ? 'Manu-manong pagsusuri' : 'Manual Analysis') : row.inputMode === 'sensor' ? (tl ? 'Tala ng sensor' : 'Sensor Reading') : (tl ? 'Di-tiyak ang pinagmulan' : 'Unknown source');
   const sourceBadge = (row: SessionRecord) => <span className="history-source" data-source={row.inputMode}>{sourceLabel(row)}</span>;
   const partialLabel = tl ? 'Bahagyang pagsusuri · sinukat lamang' : 'Partial assessment · measured values only';
   const scopeLabel = (row: SessionRecord) => row.inputMode === 'manual'

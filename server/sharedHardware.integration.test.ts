@@ -122,7 +122,7 @@ test('shared physical ESP32 lifecycle, sensor/SMS isolation and owner tools with
     await t.test('turbidity proposal stays separate, persisted, owner-readable and pending', async () => {
       const endpoint = '/admin/turbidity-alert-rule';
       const save = (body: object, extra: { origin?: string } = {}) => request(endpoint, { method: 'PATCH', body, cookie: admin, ...extra });
-      assert.deepEqual((await adminGet('/turbidity-alert-rule')).data.rule, { warningFrom: 25, criticalAbove: 100, approval: 'pending' });
+      assert.deepEqual((await adminGet('/turbidity-alert-rule')).data.rule, { warningFrom: 55, criticalAbove: 100, approval: 'pending' });
       const speciesBefore = (await adminGet('/thresholds')).data;
       assert.equal((await save({ warningFrom: 30, criticalAbove: 90 }, { origin: 'https://untrusted.example' })).status, 403);
       assert.equal((await save({ warningFrom: 30, criticalAbove: 90, approval: 'approved' })).status, 400);
@@ -229,6 +229,20 @@ test('shared physical ESP32 lifecycle, sensor/SMS isolation and owner tools with
     assert.equal((await upload({ ...firstSample, assignmentId: secondId, sampledAt: new Date().toISOString() })).status, 409);
     assert.equal((await request('/sensors/latest', { cookie: a.cookie })).data.hardwareAssigned, false);
     assert.equal((await request('/sensors/latest', { cookie: b.cookie })).data.telemetry, null);
+    const replay = (body: object, key = deviceKey) => request('/v2/hardware/sync', { key, body });
+    assert.equal((await replay(bufferedA, 'invalid')).status, 401);
+    assert.equal((await replay({ ...bufferedA, assignmentId: secondId })).status, 409);
+    const backfilled = await replay(bufferedA);
+    assert.equal(backfilled.status, 201, JSON.stringify(backfilled.data));
+    const retried = await replay(bufferedA);
+    assert.equal(retried.data.duplicate, true);
+    assert.equal(retried.data.telemetryId, backfilled.data.telemetryId);
+    const [offlineRow] = await rows('SELECT owner_user_id, fishpen_id, synced_at FROM sensor_telemetry WHERE id = ?', [backfilled.data.telemetryId]);
+    assert.equal(offlineRow.owner_user_id, a.id);
+    assert.equal(offlineRow.fishpen_id, a.fishpenId);
+    assert.ok(offlineRow.synced_at);
+    assert.equal((await rows('SELECT id FROM sms_critical_notifications WHERE source_id = ?', [backfilled.data.telemetryId])).length, 0);
+    assert.equal((await request('/sensors/latest', { cookie: b.cookie })).data.telemetry, null);
     const bSaved = await upload(payload(secondId, new Date().toISOString(), 4));
     assert.equal(bSaved.status, 201);
     await delay(40);
@@ -247,6 +261,10 @@ test('shared physical ESP32 lifecycle, sensor/SMS isolation and owner tools with
     assert.equal((await rows('SELECT api_key_hash FROM sensor_devices'))[0].api_key_hash, anchor.api_key_hash);
     const aHistory = await request('/readings', { cookie: a.cookie });
     assert.ok(aHistory.data.sessions.some((entry: { id: string; fishpenName: string }) => entry.id === `sensor-${accepted.data.telemetryId}` && entry.fishpenName === a.fishpenName));
+    assert.ok(aHistory.data.sessions.some((entry: { id: string; fishpenName: string; syncedAt?: string }) =>
+      entry.id === `sensor-${backfilled.data.telemetryId}` && entry.fishpenName === a.fishpenName && entry.syncedAt));
+    assert.ok(!(await request('/readings', { cookie: b.cookie })).data.sessions.some((entry: { id: string }) =>
+      entry.id === `sensor-${backfilled.data.telemetryId}`));
     assert.ok(!aHistory.data.sessions.some((entry: { id: string }) => entry.id === `sensor-${bSaved.data.telemetryId}`));
     assert.ok((await request('/sensors/trend', { cookie: a.cookie })).data.readings.every((entry: { assignmentId: string }) => entry.assignmentId === firstId));
     assert.ok((await request('/sensors/trend', { cookie: b.cookie })).data.readings.every((entry: { assignmentId: string }) => entry.assignmentId === secondId));

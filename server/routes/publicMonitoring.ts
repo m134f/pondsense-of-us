@@ -25,7 +25,7 @@ export function publicMonitoringRouter(db: Pool | null) {
         t.recorded_at, t.sampled_at FROM public_monitoring p
         JOIN sensor_devices d ON d.id = p.device_id AND d.is_active = 1
         JOIN sensor_telemetry t ON t.device_id = d.id
-        WHERE p.id = 1 AND t.water_contact_confirmed = TRUE ORDER BY t.id DESC LIMIT 1`);
+        WHERE p.id = 1 AND t.water_contact_confirmed = TRUE AND t.synced_at IS NULL ORDER BY t.id DESC LIMIT 1`);
       const row = rows[0];
       // Only measurement fields are published; never serialize device/account rows.
       res.json({ reading: row ? {

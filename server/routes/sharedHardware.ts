@@ -77,9 +77,9 @@ export function sharedHardwareRouter(db: Pool | null, sharedMode: boolean, parse
       const [boards] = await db.query<RowDataPacket[]>(`SELECT h.id, h.chip_id AS chipId, h.name, h.credential_device_id AS credentialDeviceId,
         d.is_active AS active, a.id AS assignmentId, a.owner_user_id AS ownerId, a.fishpen_id AS fishpenId,
         u.full_name AS farmer, a.fishpen_name AS fishpen,
-        (SELECT DATE_FORMAT(MAX(t.recorded_at), '%Y-%m-%dT%H:%i:%sZ') FROM sensor_telemetry t WHERE t.assignment_id = a.id) AS lastUpload,
+        (SELECT DATE_FORMAT(MAX(t.recorded_at), '%Y-%m-%dT%H:%i:%sZ') FROM sensor_telemetry t WHERE t.assignment_id = a.id AND t.synced_at IS NULL) AS lastUpload,
         EXISTS(SELECT 1 FROM sensor_telemetry t WHERE t.device_id = d.id) AS everConnected,
-        EXISTS(SELECT 1 FROM sensor_telemetry t WHERE t.assignment_id = a.id AND t.water_contact_confirmed = TRUE
+        EXISTS(SELECT 1 FROM sensor_telemetry t WHERE t.assignment_id = a.id AND t.water_contact_confirmed = TRUE AND t.synced_at IS NULL
           AND (t.ph IS NOT NULL OR t.temperature_c IS NOT NULL OR t.turbidity_ntu IS NOT NULL OR t.dissolved_oxygen IS NOT NULL)
           AND t.recorded_at BETWEEN TIMESTAMPADD(SECOND, ?, UTC_TIMESTAMP(3)) AND UTC_TIMESTAMP(3)
           AND t.sampled_at BETWEEN TIMESTAMPADD(SECOND, ?, UTC_TIMESTAMP(3)) AND UTC_TIMESTAMP(3)) AS fresh,
@@ -206,13 +206,14 @@ export function sharedHardwareRouter(db: Pool | null, sharedMode: boolean, parse
     } catch (error) { reportError(res, error); }
   });
 
-  router.post(['/v2/hardware/assignment', '/v2/hardware/readings'], async (req: Request, res) => {
+  router.post(['/v2/hardware/assignment', '/v2/hardware/readings', '/v2/hardware/sync'], async (req: Request, res) => {
     res.set('Cache-Control', 'no-store');
     if (!db || !uploadsEnabled) return res.status(503).json({ message: 'Hardware monitoring is paused or unavailable.' });
     const chip = chipId(req.body?.chipId);
     const key = req.get('X-API-Key') ?? '';
     if (!chip || !key || Buffer.byteLength(key, 'utf8') > 72) return res.status(401).json({ message: 'Invalid hardware credentials.' });
-    const isReading = req.path.endsWith('/readings');
+    const isSync = req.path.endsWith('/sync');
+    const isReading = isSync || req.path.endsWith('/readings');
     const body = req.body as Record<string, unknown>;
     const measured = typeof body.sampledAt === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(body.sampledAt) ? Date.parse(body.sampledAt) : NaN;
     const readingId = body.clientReadingId;
@@ -246,6 +247,28 @@ export function sharedHardwareRouter(db: Pool | null, sharedMode: boolean, parse
       const result = await transaction(db, async c => {
         const board = await lockBoard(c, id);
         if (board.api_key_hash !== credential.api_key_hash || Number(board.is_active) !== 1) throw new HardwareError(401, 'Invalid hardware credentials.');
+        if (isSync && snapshot) {
+          const deviceId = Number(board.credential_device_id);
+          const stamp = sqlTime(measured);
+          const [[assignment]] = await c.execute<RowDataPacket[]>(`SELECT owner_user_id, fishpen_id FROM hardware_assignments
+            WHERE id = ? AND hardware_id = ? AND started_at < ? AND (ended_at IS NULL OR ended_at > ?)
+              AND ? <= UTC_TIMESTAMP(3) FOR UPDATE`, [requestAssignment as string, id, stamp, stamp, stamp]);
+          if (!assignment) throw new HardwareError(409, 'Sample is outside the original hardware assignment.');
+          const [[prior]] = await c.execute<RowDataPacket[]>(`SELECT id, assignment_id, sampled_at = ? AS same_time
+            FROM sensor_telemetry WHERE device_id = ? AND client_reading_id = ?`, [stamp.slice(0,19), deviceId, readingId as string]);
+          if (prior && (prior.assignment_id !== requestAssignment || Number(prior.same_time) !== 1)) {
+            throw new HardwareError(409, 'Reading ID already belongs to another sample.');
+          }
+          if (prior) return { saved: true, telemetryId: Number(prior.id), clientReadingId: readingId, duplicate: true };
+          const [entry] = await c.execute<ResultSetHeader>(`INSERT INTO sensor_telemetry
+            (device_id, hardware_id, owner_user_id, fishpen_id, assignment_id, turbidity_raw, turbidity_voltage,
+             turbidity_ntu, temperature_c, ph, dissolved_oxygen, client_reading_id, sampled_at, water_contact_confirmed, recorded_at, synced_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, UTC_TIMESTAMP(), UTC_TIMESTAMP(3))`,
+            [deviceId, id, assignment.owner_user_id, assignment.fishpen_id, requestAssignment as string, snapshot.rawValue,
+              snapshot.voltage, snapshot.ntu, snapshot.temperatureC, snapshot.ph, snapshot.dissolvedOxygen, readingId as string, stamp.slice(0,19)]);
+          // No live saved event: a replay never reaches either SMS queue or live advice.
+          return { saved: true, telemetryId: entry.insertId, clientReadingId: readingId, duplicate: false };
+        }
         const active = await currentAssignment(c, id, true);
         if (!active) throw new HardwareError(409, 'Hardware is not assigned to an active fishpen.');
         if (!snapshot) return { assignmentId: active.id };
@@ -256,14 +279,14 @@ export function sharedHardwareRouter(db: Pool | null, sharedMode: boolean, parse
         const [[prior]] = await c.execute<RowDataPacket[]>('SELECT id, assignment_id FROM sensor_telemetry WHERE device_id = ? AND client_reading_id = ?', [deviceId, readingId as string]);
         if (prior) {
           if (prior.assignment_id !== active.id) throw new HardwareError(409, 'Reading ID belongs to a previous assignment.');
-          return { saved: true, assigned: true, deviceId, telemetryId: Number(prior.id), duplicate: true };
+          return { saved: true, assigned: true, deviceId, telemetryId: Number(prior.id), clientReadingId: readingId, duplicate: true };
         }
         const [entry] = await c.execute<ResultSetHeader>(`INSERT INTO sensor_telemetry (device_id, hardware_id, owner_user_id, fishpen_id, assignment_id,
           turbidity_raw, turbidity_voltage, turbidity_ntu, temperature_c, ph, dissolved_oxygen, client_reading_id, sampled_at,
           water_contact_confirmed, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, UTC_TIMESTAMP())`,
           [deviceId, id, active.owner_user_id, active.fishpen_id, active.id, snapshot.rawValue, snapshot.voltage,
             snapshot.ntu, snapshot.temperatureC, snapshot.ph, snapshot.dissolvedOxygen, readingId as string, sqlTime(measured).slice(0,19)]);
-        return { saved: true, assigned: true, deviceId, telemetryId: entry.insertId, duplicate: false,
+        return { saved: true, assigned: true, deviceId, telemetryId: entry.insertId, clientReadingId: readingId, duplicate: false,
           event: { assignmentId: String(active.id), owner: Number(active.owner_user_id), fishpenId: Number(active.fishpen_id),
             deviceId, telemetryId: entry.insertId, snapshot, body } };
       });
