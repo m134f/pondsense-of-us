@@ -46,6 +46,12 @@ async function main() {
       assert.equal(saveCount, beforeReview);
       await page.getByRole('checkbox', { name: 'I have checked the measurements with warnings.' }).check();
       await button('Confirm and analyze').click();
+      const confirmation = page.getByRole('dialog', { name: 'Are you sure you want to save this manual test?' });
+      await confirmation.waitFor();
+      const dialogBox = await confirmation.boundingBox();
+      assert.ok(dialogBox.x >= 0 && dialogBox.x + dialogBox.width <= width, `confirmation fits at ${width}px`);
+      assert.equal(saveCount, beforeReview);
+      await confirmation.getByRole('button', { name: 'Analyze and save', exact: true }).click();
       await page.getByText('2 of 2 measured', { exact: false }).waitFor();
       assert.equal(saveCount, beforeReview + 1);
       await page.evaluate(() => { window.scrollTo(0, 0); return document.fonts.ready; });

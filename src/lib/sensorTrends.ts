@@ -1,5 +1,6 @@
 import { chartValue, classCGuidelines } from './waterGuidelines';
 import { sensorTurbidityDisplay } from './turbidityOutput';
+import { manilaDay, shiftHistoryDay } from './historyDates';
 
 export const trendParameters = ['ph', 'dissolvedOxygen', 'temperature', 'turbidity'] as const;
 export type TrendParameter = typeof trendParameters[number];
@@ -31,18 +32,35 @@ export function compareTurbidityResearch(value: number) {
 }
 
 const dayMs = 86_400_000;
+export const trendQuarterHourMs = 900_000;
+const manilaOffsetMs = 8 * 3_600_000;
 // Do not draw a continuous trace across the existing device offline timeout.
 const trendGapMs = 60_000;
 
-export function filterTrendReadings(readings: TrendReading[], days: TrendRange, now: number) {
+export function parseTrendRange(value: unknown): TrendRange | null {
+  return value === '1' ? 1 : value === '7' ? 7 : value === '30' ? 30 : null;
+}
+
+export function trendWindowStart(days: TrendRange, now: number) {
+  if (days === 1) return now - dayMs;
+  const start = shiftHistoryDay(manilaDay(new Date(now)), 1 - days);
+  return Date.parse(`${start}T00:00:00+08:00`);
+}
+
+function bucket(time: number, days: TrendRange) {
+  return days === 1 ? Math.floor(time / trendQuarterHourMs) : Math.floor((time + manilaOffsetMs) / dayMs);
+}
+
+export function filterTrendReadings(readings: TrendReading[], days: TrendRange, now: number, bucketed = false) {
   const timed = new Map<number, TrendReading>();
   const untimedIds: number[] = [];
+  const start = bucketed ? trendWindowStart(days, now) : now - days * dayMs;
   for (const reading of readings) {
     const text = reading.sampledAt ?? '';
     const time = /T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(text) ? Date.parse(text) : NaN;
     if (!Number.isFinite(time) || time > now) {
       untimedIds.push(reading.id);
-    } else if (time >= now - days * dayMs) {
+    } else if (time >= start) {
       const existing = timed.get(time);
       if (!existing || existing.id < reading.id) timed.set(time, reading);
     }
@@ -50,7 +68,7 @@ export function filterTrendReadings(readings: TrendReading[], days: TrendRange, 
   return { points: [...timed.entries()].sort(([a], [b]) => a - b), untimedIds };
 }
 
-export function makeTrendSeries(points: ReturnType<typeof filterTrendReadings>['points'], parameter: TrendParameter, untimedIds: number[] = []) {
+export function makeTrendSeries(points: ReturnType<typeof filterTrendReadings>['points'], parameter: TrendParameter, untimedIds: number[] = [], buckets?: TrendRange) {
   const segments: { index: number; reference: boolean }[] = [];
   let previousValid: { time: number; id: number; assignmentId?: string | null; reference: boolean } | null = null;
   const rows = points.map(([time, reading]) => {
@@ -64,8 +82,11 @@ export function makeTrendSeries(points: ReturnType<typeof filterTrendReadings>['
     }
     // An untimed upload cannot be plotted. Conservatively break the trace if it
     // arrived between these two records rather than assigning it a sample time.
+    const gap = previousValid && (buckets
+      ? bucket(time, buckets) - bucket(previousValid.time, buckets) > 1
+      : time - previousValid.time >= trendGapMs);
     if (previousValid === null || previousValid.reference !== reference || previousValid.assignmentId !== reading.assignmentId ||
-      time - previousValid.time >= trendGapMs || untimedIds.some(id =>
+      gap || untimedIds.some(id =>
         previousValid !== null && id > Math.min(previousValid.id, reading.id) && id < Math.max(previousValid.id, reading.id))) {
       segments.push({ index: segments.length, reference });
     }

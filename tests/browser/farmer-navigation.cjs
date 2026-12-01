@@ -27,32 +27,53 @@ async function main() {
     const sidebar = page.locator('.farmer-nav');
     const toggle = page.getByRole('button', { name: 'Open menu', exact: true });
     const drawer = page.getByRole('dialog', { name: 'Farmer navigation' });
+    const close = drawer.getByRole('button', { name: 'Close', exact: true });
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    const checkBrand = async (brand, expectedSize) => {
+      const logo = brand.locator('img');
+      await logo.evaluate(img => img.decode());
+      const image = await logo.boundingBox();
+      const link = await brand.boundingBox();
+      assert.equal(image.width, expectedSize);
+      assert.equal(image.height, expectedSize);
+      assert.ok(image.x >= link.x && image.x + image.width <= link.x + link.width);
+      assert.ok(image.y >= link.y && image.y + image.height <= link.y + link.height);
+      return link;
+    };
     for (const width of [320, 390, 768, 900, 901, 1440]) {
       await page.setViewportSize({ width, height: 800 });
       name = width === 320 ? 'Northwest Demonstration Fishpen Twenty Seven' : 'Example';
-      await page.goto(new URL('/dashboard', base).href);
+      await page.goto(new URL('/dashboard', base).href, { waitUntil: 'domcontentloaded', timeout: 45_000 });
       await pen.getByText(name, { exact: true }).waitFor();
       assert.equal(await pen.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(226, 244, 238)');
       assert.ok(await noOverflow(), `Header overflow at ${width}px`);
       if (width > 900) {
         await sidebar.getByRole('link', { name: 'Home', exact: true }).waitFor();
+        await sidebar.getByRole('link', { name: 'Account & Settings', exact: true }).waitFor();
+        await checkBrand(sidebar.locator('.farmer-brand'), 28);
         assert.equal(await toggle.count(), 0);
         if (screenshots && width === 1440) await page.screenshot({ path: join(screenshots, 'desktop.png') });
         continue;
       }
       assert.equal(await sidebar.isVisible(), false);
+      const topbarBrand = page.locator('.farmer-topbar-brand .farmer-brand');
+      const topbarBrandBox = await checkBrand(topbarBrand, 28);
+      assert.ok(topbarBrandBox.x + topbarBrandBox.width <= (await pen.boundingBox()).x);
       await toggle.tap();
       await drawer.waitFor();
+      await close.and(page.locator(':focus')).waitFor();
       const bounds = await drawer.boundingBox();
       assert.equal(bounds.x, 0);
       assert.equal(bounds.y, 0);
       assert.equal(bounds.height, 800);
       assert.ok(bounds.width <= width - 44);
       assert.ok(await noOverflow());
+      const drawerBrand = await checkBrand(drawer.locator('.farmer-brand'), 32);
+      assert.ok(drawerBrand.x + drawerBrand.width < (await close.boundingBox()).x);
       for (const link of links) await drawer.getByRole('link', { name: link, exact: true }).waitFor();
+      assert.equal(await drawer.getByRole('navigation').getByRole('link').count(), links.length);
       assert.equal(await drawer.getByRole('link', { name: 'Home', exact: true }).getAttribute('aria-current'), 'page');
-      await drawer.getByRole('link', { name: 'Device & SMS Settings' }).waitFor();
+      assert.equal(await drawer.getByRole('link', { name: /Device.*SMS/ }).count(), 0);
       await drawer.getByRole('button', { name: 'Logout' }).waitFor();
       if (screenshots && width === 390) await page.screenshot({ path: join(screenshots, 'mobile-sidebar.png') });
       await page.keyboard.press('Escape');
@@ -62,9 +83,17 @@ async function main() {
       await page.touchscreen.tap(width - 10, 40);
       await drawer.waitFor({ state: 'hidden' });
       await toggle.tap();
-      await drawer.getByRole('button', { name: 'Close' }).tap();
+      await close.tap();
       await drawer.waitFor({ state: 'hidden' });
       if (screenshots && width === 390) await page.screenshot({ path: join(screenshots, 'mobile.png') });
+      if (width === 390) {
+        await toggle.tap();
+        await drawer.getByRole('link', { name: 'Account & Settings', exact: true }).tap();
+        await page.waitForURL('**/profile');
+        await page.getByRole('heading', { name: 'Account & Settings', exact: true }).waitFor();
+        await page.getByRole('heading', { name: 'SMS Notifications', exact: true }).waitFor();
+        await drawer.waitFor({ state: 'hidden' });
+      }
       await toggle.tap();
       await drawer.getByRole('link', { name: 'Session History' }).tap();
       await page.waitForURL('**/history');
@@ -75,7 +104,7 @@ async function main() {
       await drawer.waitFor({ state: 'hidden' });
       assert.equal(await sidebar.getByRole('link', { name: 'Session History' }).getAttribute('aria-current'), 'page');
     }
-    console.log('Passed mobile sidebar, focus, navigation, breakpoint, and fishpen highlight at six widths.');
+    console.log('Passed single Account & Settings entry, square logos, drawer focus, navigation, and fishpen highlight at six widths.');
   } finally {
     await browser.close();
   }

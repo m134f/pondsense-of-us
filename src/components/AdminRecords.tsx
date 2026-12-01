@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
 import { Download } from 'lucide-react';
-import { approximateTurbidityNote, sensorTurbidityText, sensorTurbidityDisplay } from '../lib/turbidityOutput';
 import { measuredStatus } from '../lib/measurementStatus';
 import { chartValue } from '../lib/waterGuidelines';
 import { AdminBadge, AdminLoad, AdminRefresh, AdminTable, adminTime, exportAdminCsv, useAdminResource } from './AdminControls';
@@ -15,8 +14,6 @@ const readingNumber = (value: unknown) => typeof value === 'number' || typeof va
 const time = (label: string, key: string): Field => ({ label, cell: row => row[key], display: value => adminTime(value) || missing });
 const status = (label: string, value: (row: Entry) => string): Field => ({ label, cell: value,
   display: value => <AdminBadge tone={/critical|fail/i.test(String(value)) ? 'danger' : /warning|unknown|unconfirmed/i.test(String(value)) ? 'warning' : 'neutral'}>{blank(value)}</AdminBadge> });
-const device = (row: Entry) => row.device_id == null ? '' : `${row.device_name || 'ESP32'} #${row.device_id}`;
-const contact = (row: Entry) => Number(row.water_contact_confirmed) === 1 ? 'Confirmed' : 'Unconfirmed';
 const waterStatus = (row: Entry) => row.status === 'accepted' ? 'Provider accepted (delivery unconfirmed)' : String(row.status || 'Unknown');
 const sentStatus = (value: unknown) => value === 'sent' ? 'Provider accepted (delivery unconfirmed)' : String(value || 'Unknown');
 const analysisStatus = (row: Entry) => String(row.status || 'Not classified');
@@ -30,20 +27,6 @@ const manualStatus = (row: Entry) => {
   if (measured === 'safe') return 'Measured values in range';
   if (measured === 'partial') return 'Not classified';
   return measured === 'critical' ? 'Critical' : 'Warning';
-};
-const telemetryTurbidity = (row: Entry) => {
-  if (Number(row.water_contact_confirmed) !== 1) return missing;
-  const { value } = sensorTurbidityDisplay(readingNumber(row.turbidity_ntu), readingNumber(row.turbidity_voltage));
-  return value === null ? missing : sensorTurbidityText(value);
-};
-
-const telemetry: Report = {
-  label: 'ESP32 uploads', url: '/api/admin/telemetry', result: 'readings',
-  note: `Latest 250 stored uploads. Fishpen is shown only when recorded at upload. ${approximateTurbidityNote()}`,
-  fields: [text('Telemetry ID', 'id'), time('Sample time', 'sampled_at'), time('Upload time', 'recorded_at'), { label: 'Device', cell: device }, text('Farmer at upload', 'owner_name'), text('Fishpen at upload', 'fishpen_at_upload'),
-    text('pH', 'ph'), text('Temp (\u00b0C)', 'temperature_c'), text('DO (mg/L)', 'dissolved_oxygen'),
-    { label: 'Turbidity', cell: telemetryTurbidity },
-    status('Water contact', contact)]
 };
 const analyses = (mode: 'manual' | 'sensor'): Report => ({
   label: mode === 'manual' ? 'Manual analyses' : 'Saved sensor analyses', url: `/api/admin/logs?mode=${mode}`, result: 'logs',
@@ -113,13 +96,5 @@ export function FarmerRecords({ ownerId }: { ownerId: number }) {
       </label>
       <AdminRecordTable key={report.url} report={report} match={row => Number(row[ownerField]) === ownerId} />
     </>}
-  </details>;
-}
-
-export function DeviceRecords({ deviceId }: { deviceId: number }) {
-  const [open, setOpen] = useState(false);
-  return <details className="admin-detail-section" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Upload history</summary>
-    {open && <AdminRecordTable report={telemetry} match={row => Number(row.device_id) === deviceId} />}
   </details>;
 }

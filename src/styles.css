@@ -39,11 +39,23 @@
 .farmer-harvest > .grid > div { border-radius: 8px; }
 .harvest-overview { border-top: 1px solid #dce6e8; border-bottom: 1px solid #dce6e8; padding: 20px 0; }
 .harvest-page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.harvest-quick-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.harvest-quick-actions button { display: flex; align-items: center; gap: 12px; min-height: 72px; padding: 16px; border: 1px solid #c6ded9; border-radius: 6px; background: #fff; color: #115e59; font-size: 1rem; font-weight: 600; text-align: left; }
-.harvest-quick-actions button:first-child { background: #0f766e; color: #fff; border-color: #0f766e; }
-.harvest-quick-actions svg { flex-shrink: 0; }
-.harvest-quick-actions button:disabled { opacity: .55; cursor: not-allowed; }
+.harvest-quick-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.harvest-record-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 0;
+  min-height: 46px; padding: 8px 14px; border: 1px solid transparent; border-radius: 6px;
+  font-size: .875rem; font-weight: 700; line-height: 1.25; text-align: start;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.harvest-record-action svg { flex-shrink: 0; }
+.harvest-record-action span { min-width: 0; overflow-wrap: anywhere; }
+.harvest-record-action:focus-visible { outline: 2px solid #08786d; outline-offset: 2px; }
+.harvest-record-action:disabled { opacity: .55; cursor: not-allowed; }
+.harvest-record-action-primary { color: #fff; background: #0f766e; border-color: #0f766e; }
+.harvest-record-action-primary:hover:not(:disabled) { background: #115e59; border-color: #115e59; }
+.harvest-record-action-mortality { color: #85450f; background: #fffbf1; border-color: #e4c494; }
+.harvest-record-action-mortality:hover:not(:disabled) { background: #fff2d9; border-color: #cfaa74; }
+.harvest-record-action-history { margin-inline-start: auto; color: #115e59; }
+.harvest-record-action-history:hover { background: #e6f3ef; }
 .harvest-group-row { display: flex; width: 100%; min-width: 0; align-items: center; gap: 12px; padding: 16px 0; border-bottom: 1px solid #dce6e8; text-align: left; font-size: 1rem; }
 .harvest-group-row > span:first-of-type { flex: 1; min-width: 0; }
 .harvest-group-row span { overflow-wrap: anywhere; }
@@ -53,9 +65,9 @@
 .harvest-optional { border-top: 1px solid #dce6e8; border-bottom: 1px solid #dce6e8; padding: 12px 0; }
 .harvest-optional summary { font-weight: 600; color: #115e59; padding: 10px 0; }
 @media (max-width: 639px) {
-  .harvest-quick-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .harvest-quick-actions button { flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; }
-  .harvest-quick-actions > button:last-child { grid-column: 1 / -1; flex-direction: row; align-items: center; }
+  .harvest-quick-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; }
+  .harvest-record-action { gap: 6px; padding-inline: 8px; }
+  .harvest-record-action-history { grid-column: 1 / -1; justify-self: end; margin-inline-start: 0; }
   .harvest-page-heading { flex-wrap: wrap; }
   .harvest-entry .primary-button { width: 100%; }
 }
@@ -127,15 +139,15 @@
   border-right: 1px solid #164f44;
 }
 .farmer-brand-bar { border-bottom: 1px solid #ffffff26; }
-.farmer-brand { display: flex; align-items: center; gap: 10px; min-height: 65px; padding: 12px 16px; font-size: 1.0625rem; font-weight: 700; }
-.farmer-brand img { flex: none; border-radius: 6px; background: #fff; object-fit: contain; }
+.farmer-brand { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 65px; padding: 12px 16px; font-size: 1.0625rem; font-weight: 700; line-height: 1.2; }
+.farmer-brand img { display: block; flex: none; border-radius: 6px; background: #fff; object-fit: contain; }
+.farmer-brand span { min-width: 0; overflow-wrap: anywhere; }
 .farmer-nav .farmer-brand { gap: 6px; padding-inline: 8px; font-size: .875rem; }
 .farmer-nav .farmer-brand img { width: 28px; height: 28px; }
 .farmer-nav-links { padding: 13px 7px; }
 .farmer-nav-caption { padding: 0 8px 8px; color: #bddecf; font-size: .8125rem; }
 .farmer-nav-links a { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 7px 8px; border-radius: 6px; font-size: .875rem; line-height: 1.3; }
 .farmer-nav-links a + a { margin-top: 3px; }
-.farmer-nav-links a:last-child { margin-top: 15px; }
 .farmer-nav-links a:hover, .farmer-nav-links a[aria-current="page"] { background: #146856; }
 .farmer-nav-links a[aria-current="page"] { font-weight: 700; }
 .farmer-nav-links svg, .farmer-nav-footer svg { flex: none; }
@@ -169,7 +181,10 @@
 .farmer-drawer::backdrop { background: #122b25a8; }
 body:has(.farmer-drawer[open]) { overflow: hidden; }
 .farmer-drawer-content { display: flex; flex-direction: column; min-height: 100%; padding-bottom: env(safe-area-inset-bottom); }
-.farmer-drawer-header { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 9px 6px 12px; }
+.farmer-drawer-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; }
+.farmer-drawer-header .farmer-brand { gap: 8px; min-height: 44px; padding: 5px 7px; border-radius: 6px; }
+.farmer-drawer-header .farmer-brand img { width: 32px; height: 32px; }
+.farmer-drawer-header form { flex: none; }
 .farmer-drawer-language { padding: 8px 12px 14px; }
 .farmer-drawer .farmer-language { background: transparent; color: #fff; border-color: #ffffff55; }
 .farmer-shell .farmer-menu-toggle, .farmer-drawer .farmer-icon-button { flex: none; color: #fff; }
@@ -242,15 +257,11 @@ body:has(.farmer-drawer[open]) { overflow: hidden; }
 .harvest-metrics svg { align-self: center; grid-row: 1 / 3; }
 .harvest-metrics dt { grid-column: 2; grid-row: 2; }
 .harvest-metrics dd { grid-column: 2; grid-row: 1; margin: 0; color: #13191e; font-size: 1.25rem; }
-.harvest-quick-actions button, .harvest-quick-actions button:first-child {
-  flex-direction: row; align-items: center; min-height: 44px; padding: 9px 12px;
-  color: #115e59; background: #fff; border: 1px solid var(--farmer-border); font-size: .875rem;
-}
-.harvest-quick-actions button:hover:not(:disabled), .harvest-group-row:hover { border-color: #83b7ae; background: #f2faf8; }
+.harvest-group-row:hover { border-color: #83b7ae; background: #f2faf8; }
 .harvest-tabs { margin: 0 0 10px; padding: 0; gap: 7px; }
 .harvest-tabs button[aria-pressed="true"] { color: #086a61; border-bottom-color: #087e74; }
 .harvest-group-row { padding: 12px; border: 1px solid var(--farmer-border); border-radius: 8px; background: white; margin-block: 8px; }
-.harvest-species-row img { flex: none; width: 108px; height: 72px; border-radius: 6px; object-fit: cover; }
+.harvest-species-row img { flex: none; width: 108px; height: 72px; border-radius: 6px; object-fit: contain; }
 .harvest-pill { padding: 3px 9px; border-radius: 99px; background: #dcf5e9; color: #065840; font-size: .8125rem; }
 .harvest-pill.completed { background: #edf2f5; color: #334a59; }
 .harvest-empty { background: #fff; color: var(--farmer-teal); }
@@ -469,9 +480,9 @@ body:has(.farmer-drawer[open]) { overflow: hidden; }
   .farmer-nav { display: none; }
   .farmer-topbar { position: sticky; top: 0; z-index: 20; gap: 6px; min-height: 58px; padding: 4px 10px 4px 4px; }
   .farmer-topbar-brand { display: flex; align-items: center; gap: 3px; min-width: 0; }
-  .farmer-topbar-brand .farmer-brand { line-height: 1.2; }
   .farmer-brand { min-height: 46px; padding: 0; font-size: .9375rem; gap: 7px; }
-  .farmer-brand img { width: 27px; height: 27px; }
+  .farmer-topbar-brand .farmer-brand { padding-inline: 3px; border-radius: 6px; }
+  .farmer-topbar-brand .farmer-brand img { width: 28px; height: 28px; }
   .farmer-topbar-pen { max-width: 45%; gap: 5px; padding-inline: 7px; font-size: .8125rem; }
   .farmer-topbar-pen span { min-width: 0; }
   .farmer-topbar-account { display: none; }
@@ -493,7 +504,7 @@ body:has(.farmer-drawer[open]) { overflow: hidden; }
   .harvest-metrics > div { gap: 0 7px; }
   .harvest-metrics svg { width: 19px; }
   .harvest-metrics dd { font-size: 1.125rem; }
-  .harvest-species-row img { width: 54px; height: 58px; }
+  .harvest-species-row img { width: 64px; height: 44px; }
   .harvest-species-row { gap: 8px; }
   .harvest-tabs button { padding-inline: 6px; }
   .harvest-entry .primary-button { width: auto; }

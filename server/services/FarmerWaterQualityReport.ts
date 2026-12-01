@@ -2,6 +2,7 @@ import type { Pool, RowDataPacket } from 'mysql2/promise';
 import type { FarmerWaterRecord, FarmerWaterReport, WaterAssessment } from '../../src/lib/farmerWaterQuality';
 import { measuredStatus } from '../../src/lib/measurementStatus';
 import { chartValue } from '../../src/lib/waterGuidelines';
+import type { readingHistoryBounds } from './ReadingHistory';
 
 const pageSize = 1000;
 const utcFormat = "'%Y-%m-%dT%H:%i:%sZ'";
@@ -20,27 +21,30 @@ type StoredReading = RowDataPacket & {
   turbidity: string | number | null;
 };
 
-const savedReadings = `SELECT r.id, r.user_id AS farmerId, r.input_mode AS source,
+const dateClause = (column: string, bounded: boolean) => bounded ? ` AND ${column} >= ? AND ${column} < ?` : '';
+const savedReadings = (bounded: boolean) => `SELECT r.id, r.user_id AS farmerId, r.input_mode AS source,
   DATE_FORMAT(r.recorded_at, ${utcFormat}) AS assessedAt, NULL AS sampledAt,
   DATE_FORMAT(r.recorded_at, ${utcFormat}) AS receivedAt, 0 AS previousAssignment,
   r.ph, r.temperature, r.dissolved_oxygen AS dissolvedOxygen, r.turbidity
   FROM water_readings r JOIN users u ON u.id = r.user_id
-  WHERE r.id > ? AND r.input_mode IN ('manual', 'sensor') AND ${registeredFarmer}
+  WHERE r.id > ? AND r.input_mode IN ('manual', 'sensor') AND ${registeredFarmer}${dateClause('r.recorded_at', bounded)}
   ORDER BY r.id LIMIT ${pageSize}`;
 
-const sensorReadings = `SELECT t.id, t.owner_user_id AS farmerId, 'sensor' AS source,
+const sensorReadings = (bounded: boolean) => `SELECT t.id, t.owner_user_id AS farmerId, 'sensor' AS source,
   DATE_FORMAT(COALESCE(t.sampled_at, t.recorded_at), ${utcFormat}) AS assessedAt,
   DATE_FORMAT(t.sampled_at, ${utcFormat}) AS sampledAt,
   DATE_FORMAT(t.recorded_at, ${utcFormat}) AS receivedAt, (a.ended_at IS NOT NULL) AS previousAssignment,
   t.ph, t.temperature_c AS temperature, t.dissolved_oxygen AS dissolvedOxygen, t.turbidity_ntu AS turbidity
   FROM sensor_telemetry t JOIN users u ON u.id = t.owner_user_id
   LEFT JOIN hardware_assignments a ON a.id = t.assignment_id AND a.owner_user_id = t.owner_user_id
-  WHERE t.id > ? AND t.water_contact_confirmed = TRUE AND ${registeredFarmer}
+  WHERE t.id > ? AND t.water_contact_confirmed = TRUE AND ${registeredFarmer}${dateClause('COALESCE(t.sampled_at, t.recorded_at)', bounded)}
   ORDER BY t.id LIMIT ${pageSize}`;
 
 const numberOrNull = (value: string | number | null) => value === null ? null : Number(value);
 
-export async function farmerWaterQualityReport(db: Pool, now = Date.now()): Promise<FarmerWaterReport> {
+export async function farmerWaterQualityReport(
+  db: Pool, now = Date.now(), bounds?: NonNullable<ReturnType<typeof readingHistoryBounds>>
+): Promise<FarmerWaterReport> {
   const conn = await db.getConnection();
   try {
     await conn.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
@@ -52,11 +56,12 @@ export async function farmerWaterQualityReport(db: Pool, now = Date.now()): Prom
       id: row.id, name: row.name, fishpenName: row.fishpenName, latest: null, counts: { safe: 0, warning: 0, critical: 0 }
     }]));
 
-    // Count all assessable history with the dashboard's classifier, without retaining raw readings in memory.
+    // Use UTC strings so driver timezone settings cannot shift the Philippine date bounds.
+    const dates = bounds?.map(date => date.toISOString().slice(0, 19).replace('T', ' ')) ?? [];
     for (const query of [savedReadings, sensorReadings]) {
       let cursor = 0;
       for (;;) {
-        const [readings] = await conn.execute<StoredReading[]>(query, [cursor]);
+        const [readings] = await conn.execute<StoredReading[]>(query(!!bounds), [cursor, ...dates]);
         for (const reading of readings) {
           const farmer = farmers.get(reading.farmerId);
           const time = Date.parse(reading.assessedAt ?? '');

@@ -13,6 +13,8 @@ type Props = {
   onLogout: () => void;
 };
 
+export const farmerAccountLabel = (lang: Props['lang']) => lang === 'tl' ? 'Account at Settings' : 'Account & Settings';
+
 export function FarmerLanguage({ lang, setLang }: Pick<Props, 'lang' | 'setLang'>) {
   return <div className="farmer-language" role="group" aria-label={lang === 'tl' ? 'Wika' : 'Language'}>
     <button type="button" aria-pressed={lang === 'en'} onClick={() => setLang('en')}>English</button>
@@ -23,6 +25,7 @@ export function FarmerLanguage({ lang, setLang }: Pick<Props, 'lang' | 'setLang'
 export function FarmerNavigation({ path, lang, name, fishpen, clockText, navigate, setLang, onLogout }: Props) {
   const tl = lang === 'tl';
   const drawer = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const mobile = window.matchMedia('(max-width: 900px)');
     const closeOnDesktop = () => { if (!mobile.matches) drawer.current?.close(); };
@@ -36,7 +39,7 @@ export function FarmerNavigation({ path, lang, name, fishpen, clockText, navigat
     { href: '/analysis', label: tl ? 'Pagsusuri' : 'Analysis', Icon: BarChart3 },
     { href: '/history', label: tl ? 'Kasaysayan' : 'Session History', Icon: History },
     { href: '/harvest', label: tl ? 'Pag-aani' : 'Harvest', Icon: CalendarDays },
-    { href: '/profile', label: tl ? 'Account at Settings' : 'Account & Settings', Icon: UserRound },
+    { href: '/profile', label: farmerAccountLabel(lang), Icon: UserRound },
   ];
   const follow = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -64,7 +67,11 @@ export function FarmerNavigation({ path, lang, name, fishpen, clockText, navigat
     <header className="farmer-topbar">
       <div className="farmer-topbar-brand">
         <button type="button" className="farmer-icon-button farmer-menu-toggle" aria-label={tl ? 'Buksan ang menu' : 'Open menu'} aria-haspopup="dialog" aria-controls="farmer-drawer"
-          onClick={() => { if (!drawer.current?.open) drawer.current?.showModal(); }}><Menu size={21} aria-hidden="true" /></button>
+          onClick={() => {
+            if (!drawer.current || drawer.current.open) return;
+            drawer.current.showModal();
+            closeButton.current?.focus({ preventScroll: true });
+          }}><Menu size={21} aria-hidden="true" /></button>
         {brand}
       </div>
       <span className="farmer-topbar-pen"><Radio size={16} aria-hidden="true" /><span>{fishpen}</span></span>
@@ -74,11 +81,11 @@ export function FarmerNavigation({ path, lang, name, fishpen, clockText, navigat
       <div className="farmer-drawer-content">
         <div className="farmer-drawer-header farmer-brand-bar">
           {brand}
-          <form method="dialog"><button className="farmer-icon-button" aria-label={tl ? 'Isara' : 'Close'} autoFocus><X size={21} aria-hidden="true" /></button></form>
+          <form method="dialog"><button ref={closeButton} className="farmer-icon-button" aria-label={tl ? 'Isara' : 'Close'}><X size={21} aria-hidden="true" /></button></form>
         </div>
         <nav className="farmer-nav-links" aria-label={menuLabel}>
           <p className="farmer-nav-caption">{tl ? 'Para sa May-ari' : 'Farmer Workspace'}</p>
-          {[...links, { href: '/profile/device-sms', label: tl ? 'Device at SMS' : 'Device & SMS Settings', Icon: Radio }].map(navLink)}
+          {links.map(navLink)}
         </nav>
         <div className="farmer-drawer-language"><FarmerLanguage lang={lang} setLang={setLang} /></div>
         <div className="farmer-nav-footer"><button type="button" onClick={() => { drawer.current?.close(); onLogout(); }}><LogOut size={18} aria-hidden="true" />{logoutLabel}</button></div>

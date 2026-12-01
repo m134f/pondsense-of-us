@@ -30,9 +30,12 @@ async function main() {
     ];
     let fixture = 'empty';
     let boundaryNtu = 55;
+    const requestedRanges = [];
     const routeApi = route => {
-      const request = route.request(), path = new URL(request.url()).pathname;
+      const request = route.request(), url = new URL(request.url()), path = url.pathname;
       assert.equal(request.method(), 'GET');
+      const days = Number(url.searchParams.get('days'));
+      if (path === '/api/sensors/trend') requestedRanges.push(days);
       if (path === '/api/sensors/trend' && fixture === 'error') return route.fulfill({ status: 503, json: {} });
       const latest = fixture === 'boundary' ? sample(13, 1000, { turbidityNtu: boundaryNtu })
         : fixture === 'out-of-range' ? sample(12, 1000, { turbidityNtu: null, voltage: 1.628 })
@@ -42,8 +45,10 @@ async function main() {
       const responses = {
         '/api/session': { user: { id: 499, fullName: 'Test Owner', role: 'farmer', mustChangePassword: false }, fishpenAssignment: { id: 42, name: 'Test Fishpen', deviceId: 14 } },
         '/api/sensors/latest': { telemetry: latest },
-        '/api/sensors/trend': { readings: fixture === 'boundary' ? [latest] : fixture === 'records' ? records : fixture === 'out-of-range'
-          ? records.map(row => ({ ...row, turbidityNtu: null, voltage: 1.628 })) : [] },
+        '/api/sensors/trend': days > 1 && ['records', 'out-of-range', 'empty'].includes(fixture)
+          ? { days, readings: fixture === 'empty' ? [] : days === 7 ? [records[1], records[6]] : [records[0], records[1], records[6]] }
+          : { ...(fixture === 'boundary' ? { days } : {}), readings: fixture === 'boundary' ? [latest] : fixture === 'records' ? records : fixture === 'out-of-range'
+            ? records.map(row => ({ ...row, turbidityNtu: null, voltage: 1.628 })) : [] },
         '/api/turbidity-alert-rule': { rule: { warningFrom: 25, criticalAbove: 100, approval: 'pending' } },
         '/api/readings': { sessions: [] }
       };
@@ -63,6 +68,10 @@ async function main() {
       assert.equal(await page.locator('.dashboard-monitor-grid article').count(), 4);
       assert.ok(await analyze.isDisabled());
       assert.ok(await noOverflow());
+      if (width === 320) {
+        await trend.getByRole('button', { name: '7 Days' }).click();
+        await text(trend, 'No readings for this period.');
+      }
     }
     fixture = 'error';
     await go();
@@ -95,11 +104,17 @@ async function main() {
     await ph.click();
     assert.equal(await ph.getAttribute('aria-pressed'), 'true');
     await trend.getByRole('button', { name: '7 Days' }).click();
-    await text(trend, '6 samples · PHT · Independent scales');
+    await text(trend, '2 samples · PHT · Independent scales');
+    await text(trend, 'Latest reading per day.');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('.dashboard-trend-plot svg text'))
+      .some(tick => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),/.test(tick.textContent)));
+    assert.equal(await trend.locator('path.recharts-line-curve').evaluateAll(paths => paths.filter(path => path.getBBox().width > 0).length),
+      0, 'no line joins days across a missing day');
     const weeklyCoverage = await coverage.textContent();
     assert.notEqual(weeklyCoverage, dailyCoverage);
     await trend.getByRole('button', { name: '30 Days' }).click();
-    await text(trend, '7 samples · PHT · Independent scales');
+    await text(trend, '3 samples · PHT · Independent scales');
+    assert.deepEqual(requestedRanges.slice(-3), [1, 7, 30]);
     assert.notEqual(await coverage.textContent(), weeklyCoverage);
     await page.setViewportSize({ width: 390, height: 900 });
     assert.ok(await noOverflow());
@@ -149,6 +164,7 @@ async function main() {
       await text(overall, '4/4 readings available');
       assert.equal(await overall.getAttribute('data-tone'), 'safe');
       await trend.getByText('View readings', { exact: true }).click();
+      await text(trend, 'Latest reading per 15 minutes.');
       await text(trend.getByRole('table'), `${ntu.toFixed(2)} NTU · ${status}`);
       await analyze.click();
       await fish.getByText(/3\/4 parameters used/).waitFor();
@@ -175,7 +191,7 @@ async function main() {
         const visible = await phone.locator('body').innerText();
         throw new Error(`Mobile ${width}px: ${error.message}\nPage errors: ${errors.join('; ')}\n${visible.slice(0, 300)}`);
       });
-      await mobileTurbidity.getByText(/^(Live|Stale)$/).waitFor();
+      await phone.locator('.dashboard-device-line').getByText(/Live|Stale reading|Device offline/).first().waitFor();
       if (observed) await text(mobileTurbidity, 'Warning');
       assert.doesNotMatch(await mobileTurbidity.innerText(), /reference|estimated|provisional/i);
       assert.equal(await mobileTrend.getByText(/No calibrated/).count(), 0);
@@ -208,10 +224,9 @@ async function main() {
       assert.ok(await turbidityTrace.evaluate(path => path.getTotalLength() > 0 && getComputedStyle(path).strokeDasharray === 'none'));
       assert.ok(await svg.locator('circle[fill="#157047"]').count() > 0);
       assert.equal(await mobileTrend.getByText('No valid readings for the selected period and parameters.').count(), 0);
-      const caption = mobileTrend.locator('.dashboard-trend-caption > span').first();
-      assert.equal(await caption.textContent(), '6 samples · PHT');
+      await text(mobileTrend, '5 samples · PHT');
       await mobileTrend.getByRole('button', { name: '7 Days' }).tap();
-      assert.equal(await caption.textContent(), '7 samples · PHT');
+      await text(mobileTrend, '2 samples · PHT');
       await phone.setViewportSize({ width: width + 40, height: 850 });
       await phone.waitForFunction(oldWidth => document.querySelector('.dashboard-trend-plot svg.recharts-surface')?.clientWidth > oldWidth, box.width);
       assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

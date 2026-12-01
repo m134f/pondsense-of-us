@@ -73,6 +73,20 @@ export function HarvestWorkspace(p: Props) {
   };
   const date = (value: string) => new Date(value.slice(0, 10) + 'T00:00:00').toLocaleDateString(tl ? 'fil-PH' : 'en-PH', { month: 'short', day: 'numeric', year: 'numeric' });
   const title = { batch: t('Add Fish Group', 'Magdagdag ng Alaga'), harvest: t('Record Harvest', 'Itala ang Ani'), mortality: t('Record Fish Deaths', 'Itala ang Namatay na Isda') };
+  const recordButtons = (groupId?: number) => {
+    const disabled = p.loading || !!p.loadError || !p.assignment || (groupId == null && !active.length);
+    return (
+      <>
+        <button type="button" className="harvest-record-action harvest-record-action-primary" disabled={disabled} onClick={() => p.onAction('harvest', groupId)}>
+          <Scale size={18} aria-hidden="true" /><span>{title.harvest}</span>
+        </button>
+        <button type="button" className="harvest-record-action harvest-record-action-mortality" disabled={disabled} onClick={() => p.onAction('mortality', groupId)}>
+          <HeartPulse size={18} aria-hidden="true" /><span>{title.mortality}</span>
+        </button>
+      </>
+    );
+  };
+  const actionsLabel = t('Harvest actions', 'Mga gawain sa pag-aani');
   const money = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
   const optional = (children: React.ReactNode) => <details className="harvest-optional"><summary>{t('Optional details', 'Iba pang detalye (opsyonal)')}</summary><div className="mt-4 grid gap-4 sm:grid-cols-2">{children}</div></details>;
   const notes = (value: string, onChange: (value: string) => void) => <label className="sm:col-span-2">{t('Notes', 'Mga tala')}<textarea className={control} maxLength={500} value={value} onChange={e => onChange(e.target.value)} /></label>;
@@ -120,7 +134,8 @@ export function HarvestWorkspace(p: Props) {
     {p.loadError && <div role="alert" className="farmer-alert farmer-alert-error"><span>{p.loadError}</span><button className="soft-button" onClick={p.onRetry}>{t('Try again', 'Subukan muli')}</button></div>}
     {!p.loading && !p.loadError && !p.assignment && <aside role="status" className="border-l-4 border-amber-500 bg-amber-50 p-4"><h2 className="font-bold">{t('Your fishpen needs to be assigned', 'Kailangan munang italaga ang iyong fishpen')}</h2><p className="mt-1 text-sm">{t('Ask the administrator to assign your fishpen. You can still view your saved records.', 'Ipa-assign sa administrator ang iyong fishpen. Makikita mo pa rin ang dati mong mga tala.')}</p></aside>}
 
-    {details && !details.actualHarvestDate && !p.showForm && !p.savedHarvest && <div className="flex flex-wrap gap-3">{(['harvest', 'mortality'] as const).map(action => <button className="soft-button" key={action} disabled={!p.assignment || !!p.loadError || p.loading} onClick={() => p.onAction(action, details.id)}>{title[action]}</button>)}</div>}
+    {details && !details.actualHarvestDate && !p.showForm && !p.savedHarvest &&
+      <section className="harvest-quick-actions" aria-label={actionsLabel}>{recordButtons(details.id)}</section>}
     {p.savedHarvest ? <section className="harvest-success" aria-live="polite">
       <CircleCheck size={48} className="mx-auto text-teal-700" aria-hidden="true" />
       <h1>{t('Harvest Record Saved!', 'Nai-save ang Tala ng Ani!')}</h1>
@@ -211,7 +226,12 @@ export function HarvestWorkspace(p: Props) {
       </div></>}
     </section> : history ? <section className="space-y-4"><div className="flex flex-wrap justify-between gap-3"><p>{p.records.filter(row => row.actualHarvestDate).length} {t('completed fish groups', 'natapos na grupo')}</p><button className="soft-button" onClick={p.onExport} disabled={!p.filtered.length}><Download size={17}/>{t('Export CSV', 'I-export ang CSV')}</button></div><details className="harvest-optional"><summary>{t('Filter records', 'Salain ang mga tala')}</summary><div className="mt-4 grid gap-4 sm:grid-cols-3"><label>{t('Fishpen (including old records)', 'Fishpen (kasama ang dating tala)')}<input className={control} value={p.penFilter} onChange={e => p.setPenFilter(e.target.value)}/></label><label>{t('Kind of fish', 'Uri ng isda')}<select className={control} value={p.speciesFilter} onChange={e => p.setSpeciesFilter(e.target.value)}><option value="">{t('All fish', 'Lahat ng isda')}</option>{[...new Set(p.records.map(row => row.species))].map(name => <option key={name}>{name}</option>)}</select></label><label>{t('Planned harvest from', 'Planong ani mula')}<input type="date" className={control} value={p.dateFilter} onChange={e => p.setDateFilter(e.target.value)}/></label></div></details>{p.filtered.map(row => <button key={row.id} className="harvest-group-row" onClick={() => setDetailsId(row.id)}><span><strong>{row.species} · #{row.id}</strong><span className="block text-sm">{row.fishpenName} · {date(row.targetHarvestDate)}</span>{summaries(row)}</span><span>{row.actualHarvestDate ? t('Completed', 'Tapos na') : t('Active', 'Aktibo')}</span><ChevronRight size={18}/></button>)}{!p.filtered.length && <p>{t('No records match these filters.', 'Walang tumugmang tala sa mga filter.')}</p>}</section> : <>
       <section className="harvest-overview"><dl className="harvest-metrics">{metrics.map(({ Icon, label, value }) => <div key={label}><Icon size={25} aria-hidden="true" /><dt>{label}</dt><dd>{p.loading || (p.loadError && !p.records.length) ? '—' : value}</dd></div>)}</dl><p className="mt-3 text-sm text-slate-600">{t('Upcoming: next 7 days. Sales reflect recorded prices, before expenses.', 'Paparating: sa loob ng 7 araw. Batay sa naitalang presyo ang benta, hindi pa bawas ang gastos.')}</p></section>
-      <section className="harvest-quick-actions" aria-label={t('Harvest actions', 'Mga gawain sa pag-aani')}>{([{ key: 'harvest', icon: Scale }, { key: 'mortality', icon: HeartPulse }] as const).map(({key, icon: Icon}) => <button key={key} disabled={p.loading || !!p.loadError || !p.assignment || !active.length} onClick={() => p.onAction(key)}><Icon size={19}/><span>{title[key]}</span></button>)}<button onClick={() => { setHistory(true); setFinishedOnly(false); }}><History size={19}/><span>{t('View Records', 'Tingnan ang mga Tala')}</span></button></section>
+      <section className="harvest-quick-actions" aria-label={actionsLabel}>
+        {recordButtons()}
+        <button type="button" className="harvest-record-action harvest-record-action-history" onClick={() => { setHistory(true); setFinishedOnly(false); }}>
+          <History size={17} aria-hidden="true" /><span>{t('View Records', 'Tingnan ang mga Tala')}</span>
+        </button>
+      </section>
       <details className="rounded-md border border-amber-200 bg-white p-4"><summary className="min-h-11 cursor-pointer py-2 font-semibold text-amber-900">{t('Sudden fish deaths? View LLDA response guide', 'Biglaang fish kill? Tingnan ang gabay ng LLDA')}</summary><div className="mt-3"><FishKillGuide lang={p.lang}/></div></details>
       {p.loading ? <p role="status">{t('Loading your fish groups…', 'Kinukuha ang iyong mga alaga…')}</p> : p.loadError && !p.records.length ? null : <>
         <section><h2 className="mb-3 text-lg font-bold">{t('Upcoming harvest dates', 'Mga Planong Petsa ng Ani')}</h2>{upcoming.length ? upcoming.map(row => { const days = daysUntilHarvest(row.targetHarvestDate, p.today); return <button className="harvest-group-row" key={row.id} onClick={() => setDetailsId(row.id)}><CalendarDays size={21}/><span className="flex-1"><strong>{row.species}</strong><span className="block text-sm">{date(row.targetHarvestDate)}</span></span><span className={days < 0 ? 'text-amber-800' : 'text-teal-800'}>{days < 0 ? t('Past planned date', 'Lampas sa plano') : days === 0 ? t('Planned today', 'Plano ngayong araw') : t(`${days} days left`, `${days} araw pa`)}</span><ChevronRight size={18}/></button>; }) : <p className="text-sm text-slate-600">{t('No harvest planned in the next 7 days.', 'Walang planong ani sa susunod na 7 araw.')}</p>}</section>

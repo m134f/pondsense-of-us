@@ -1,4 +1,5 @@
 import type { AlertLevel } from '../types';
+import type { HistoryRange } from './historyDates';
 import { measurementMaxAge } from './recommendations';
 import { sensorConnectionState } from './sensorDisplay';
 
@@ -23,6 +24,7 @@ export type FarmerWaterReport = {
   farmers: FarmerWaterRecord[];
   totals: Record<AlertLevel | 'noData', number>;
   updatedAt: string;
+  range?: HistoryRange;
 };
 
 export function assessmentIsOutdated(assessment: WaterAssessment, now: number) {

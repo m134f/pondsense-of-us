@@ -3,21 +3,22 @@ import { Copy, Eye, EyeOff, RefreshCw, X } from 'lucide-react';
 import { apiJson } from '../lib/api';
 import { dismissActionToast } from '../lib/actionAlerts';
 
-export function useAdminResource<T>(url: string, interval = 0) {
-  const [state, setState] = useState<{ data: T | null; error: string | null; busy: boolean }>({ data: null, error: null, busy: true });
+export function useAdminResource<T>(url: string, interval = 0, isolateByUrl = false) {
+  const [state, setState] = useState<{ url: string; data: T | null; error: string | null; busy: boolean }>({ url, data: null, error: null, busy: true });
   const version = useRef(0);
   const refresh = useCallback(async () => {
     const request = ++version.current;
-    setState(before => ({ ...before, busy: true }));
+    setState(before => isolateByUrl && before.url !== url ? { url, data: null, error: null, busy: true } : { ...before, url, busy: true });
     const result = await apiJson<T>(url);
-    if (request === version.current) setState(before => ({ data: result.data ?? before.data, error: result.error, busy: false }));
-  }, [url]);
+    if (request === version.current) setState(before => ({ url, data: result.data ?? before.data, error: result.error, busy: false }));
+  }, [isolateByUrl, url]);
   useEffect(() => {
     void refresh();
     const timer = interval ? window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, interval) : undefined;
     return () => { version.current++; window.clearInterval(timer); };
   }, [interval, refresh]);
-  return { ...state, refresh };
+  return isolateByUrl && state.url !== url ? { data: null, error: null, busy: true, refresh }
+    : { data: state.data, error: state.error, busy: state.busy, refresh };
 }
 
 export function AdminHeading({ title, caption, children }: { title: string; caption?: string; children?: ReactNode }) {

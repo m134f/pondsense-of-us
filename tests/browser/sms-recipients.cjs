@@ -97,11 +97,14 @@ async function main() {
       await sms.getByText('**** 4444 (Enabled)', { exact: true }).waitFor();
       await page.getByText('Fishpen operator', { exact: true }).waitFor();
       await sms.getByText(reviewed ? 'Unavailable' : 'Pending review', { exact: true }).waitFor();
+      if (!reviewed) await sms.getByText(/Enabled recipients are saved but will not receive these alerts yet\./).waitFor();
       assert.ok(!(await sms.textContent()).includes(fishpen.ownerPhone));
       assert.ok(!(await sms.textContent()).includes(fishpen.caretakerPhone));
       assert.equal(await sms.locator('input, button').count(), 0);
       assert.equal(await noOverflow(sms), true);
       const profile = page.getByRole('main');
+      await profile.getByRole('heading', { name: 'Account & Settings', exact: true }).waitFor();
+      assert.equal(await profile.getByRole('button', { name: 'Test SMS Alert' }).count(), 0);
       await profile.getByText('Password resets are handled by your administrator.', { exact: true }).waitFor();
       assert.equal(await profile.getByText('Change password', { exact: true }).count(), 0);
       assert.equal(await profile.getByRole('group', { name: 'Language', exact: true }).count(), 0);
@@ -118,6 +121,7 @@ async function main() {
         const drawer = page.locator('.farmer-drawer');
         await page.getByRole('button', { name: 'Open menu' }).click();
         await drawer.getByRole('button', { name: 'Filipino', exact: true }).click();
+        await page.getByRole('region', { name: 'Mga Abiso sa SMS' }).getByText(/Naka-off muna ang awtomatikong SMS/).waitFor();
         await profile.getByText('Makipag-ugnayan sa admin para baguhin ang mga tatanggap ng SMS.', { exact: true }).waitFor();
         await drawer.getByRole('button', { name: 'English', exact: true }).click();
         await page.keyboard.press('Escape');

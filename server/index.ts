@@ -16,6 +16,8 @@ import { publicMonitoringRouter } from './routes/publicMonitoring';
 import { validateManual } from '../src/lib/manualValidation';
 import { parseManualSaveTime, saveManualReading } from './services/ManualReadings';
 import { loadReadingHistory, readingHistoryBounds } from './services/ReadingHistory';
+import { loadSensorTrend } from './services/SensorTrend';
+import { parseTrendRange } from '../src/lib/sensorTrends';
 import { farmerBrand } from '../src/lib/farmerBrand';
 import "dotenv/config";
 import crypto from "node:crypto";
@@ -568,8 +570,12 @@ app.get("/api/sensors/latest", async (req, res) => {
 app.get("/api/sensors/trend", async (req, res) => {
   const auth = verifyAuthToken(req);
   if (!auth || !pool) return res.status(401).json({ message: "Login required." });
+  const days = parseTrendRange(req.query.days);
+  if (req.query.days !== undefined && days === null) return res.status(400).json({ message: "Choose 1, 7, or 30 days." });
   try {
-    const [rows] = await pool.execute<RowDataPacket[]>(
+    const legacyDeviceId = shared ? undefined : res.locals.ownerFishpen.deviceId || 0;
+    const [rows] = days ? await loadSensorTrend(pool, { ownerId: auth.sub, legacyDeviceId }, days)
+    : await pool.execute<RowDataPacket[]>(
       `SELECT telemetry.id, telemetry.device_id, telemetry.turbidity_raw, telemetry.turbidity_voltage, telemetry.turbidity_ntu,
               telemetry.temperature_c, telemetry.ph, telemetry.dissolved_oxygen, telemetry.assignment_id, telemetry.recorded_at, telemetry.sampled_at, device.device_name,
               DATE_FORMAT(telemetry.recorded_at, '%Y-%m-%dT%H:%i:%sZ') AS received_iso,
@@ -580,19 +586,19 @@ app.get("/api/sensors/trend", async (req, res) => {
        ORDER BY COALESCE(telemetry.sampled_at, telemetry.recorded_at) DESC, telemetry.id DESC LIMIT 60`,
       shared ? [auth.sub] : [auth.sub, auth.sub, res.locals.ownerFishpen.deviceId || 0]
     );
-    res.json({ readings: rows.reverse().map((row) => ({
+    res.json({ ...(days ? { days } : {}), readings: (days ? rows : rows.reverse()).map((row) => ({
       deviceName: String(row.device_name),
       id: Number(row.id),
       deviceId: Number(row.device_id),
-      rawValue: Number(row.turbidity_raw),
-      voltage: Number(row.turbidity_voltage),
+      rawValue: row.turbidity_raw === null ? null : Number(row.turbidity_raw),
+      voltage: row.turbidity_voltage === null ? null : Number(row.turbidity_voltage),
       turbidityNtu: row.turbidity_ntu === null ? null : Number(row.turbidity_ntu),
       temperatureC: row.temperature_c === null ? null : Number(row.temperature_c),
       ph: row.ph === null ? null : Number(row.ph),
       ...(shared ? { dissolvedOxygen: row.dissolved_oxygen === null ? null : Number(row.dissolved_oxygen), assignmentId: row.assignment_id } : {}),
-      recordedAt: shared && row.assignment_id ? row.sampled_iso ?? row.received_iso : row.sampled_at ?? row.recorded_at,
-      sampledAt: shared && row.assignment_id ? row.sampled_iso : row.sampled_at,
-      receivedAt: shared && row.assignment_id ? row.received_iso : row.recorded_at
+      recordedAt: days || (shared && row.assignment_id) ? row.sampled_iso ?? row.received_iso : row.sampled_at ?? row.recorded_at,
+      sampledAt: days || (shared && row.assignment_id) ? row.sampled_iso : row.sampled_at,
+      receivedAt: days || (shared && row.assignment_id) ? row.received_iso : row.recorded_at
     })) });
   } catch (error) {
     console.error("Sensor trend error:", error);
@@ -1047,15 +1053,21 @@ app.post(["/api/sensor/readings", "/api/v1/sensors/data"], async (req, res) => {
   }
 });
 
-app.post("/api/sms/test", async (req, res) => {
+app.post("/api/sms/test", (_req, res) => res.status(410).json({ message: "SMS diagnostics are available only to administrators." }));
+app.post("/api/admin/sms/test", requireAdmin, async (req: AuthRequest, res) => {
+  if (!pool || !req.auth) return res.status(503).json({ message: "SMS diagnostics unavailable." });
   const { phone } = req.body ?? {};
-  if (!phone || !/^(\+?639|09)\d{9}$/.test(String(phone).trim())) {
+  if (typeof phone !== 'string' || !/^(\+?639|09)\d{9}$/.test(phone.trim())) {
     return res.status(400).json({ message: "Use a Philippine phone number like +639XXXXXXXXX or 09XXXXXXXXX." });
+  }
+  if (!await allowAttempt(pool, 'sms-test:admin', String(req.auth.sub), 2)) {
+    return res.status(429).set('Retry-After', '300').json({ message: "Too many SMS tests. Wait five minutes." });
   }
 
   const result = await sendSms(
-    phone,
-    smsConnectionTestMessage
+    phone.trim(),
+    smsConnectionTestMessage,
+    { singleAttempt: true }
   );
   const status = result.ok ? 200 : result.configured ? 502 : 503;
   res.status(status).json(result);

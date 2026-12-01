@@ -2,7 +2,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef
 import { confirmAction, showErrorToast, showSuccessToast, showWarningToast } from './lib/actionAlerts';
 import { historyRecordDay, historyTimestamp, manilaDay, resolveHistoryRange, type HistoryPeriod } from './lib/historyDates';
 import { upsertRecentHistoryRecord } from './lib/historyRecords';
-import { sensorTurbidityValue, compareSensorSamples, sensorConnectionState } from './lib/sensorDisplay';
+import { sensorTurbidityValue, sensorConnectionState } from './lib/sensorDisplay';
 import { approximateTurbidityNote, sensorTurbidityDisplay, sensorTurbidityText, turbidityOutput } from './lib/turbidityOutput';
 import { proposedTurbidityRule, turbidityStatusLabel, type TurbidityAlertRule } from './lib/turbidityAlert';
 import { SessionLoading } from './components/SessionLoading';
@@ -13,7 +13,7 @@ import { AdminDeviceEnrollment, verifyAdminDevice } from './components/AdminDevi
 import { AdminWorkspace, isAdminSection, type AdminAccount as AdminUser } from './components/AdminWorkspace';
 import { farmerBrand } from './lib/farmerBrand';
 import { HarvestWorkspace, type SavedHarvest } from './components/HarvestWorkspace';
-import { FarmerNavigation } from './components/FarmerNavigation';
+import { farmerAccountLabel, FarmerNavigation } from './components/FarmerNavigation';
 import {
   Activity,
   AlertTriangle,
@@ -659,9 +659,6 @@ export default function App() {
   const [sensorTelemetry, setSensorTelemetry] = useState<SensorTelemetry | null>(null);
   const [sensorState, setSensorState] = useState<RequestState>('loading');
   const [hardwareAssigned, setHardwareAssigned] = useState<boolean | undefined>();
-  const [sensorTrend, setSensorTrend] = useState<SensorTelemetry[]>([]);
-  const [trendState, setTrendState] = useState<RequestState>('loading');
-  const retryTrendRef = useRef<(() => void) | null>(null);
   const harvestLeaveGuard = useRef<(() => Promise<boolean>) | null>(null);
   const [sensorAnalysis, setSensorAnalysis] = useState<SensorAnalysisState | null>(null);
   const paramsRef = useRef(params);
@@ -695,7 +692,7 @@ export default function App() {
       } else {
         storage.saveCurrentUser(null);
         setCurrentUser(null);
-        setSensorTelemetry(null); setSensorTrend([]); setSessions([]);
+        setSensorTelemetry(null); setSessions([]);
       }
       setSessionLoading(false);
     });
@@ -757,13 +754,9 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let latestTimer: number | undefined;
-    let trendTimer: number | undefined;
     let latestController: AbortController | undefined;
-    let trendController: AbortController | undefined;
     let failures = 0;
     setSensorState('loading');
-    setTrendState('loading');
-    setSensorTrend([]);
     setHardwareAssigned(undefined);
 
     if (!currentUser || currentUser.mustChangePassword || !currentUser.fishpenAssignment) {
@@ -780,44 +773,19 @@ export default function App() {
       window.clearTimeout(timeout);
       latestController = undefined;
       if (!active) return;
-      if (result.status === 401 || result.status === 403) { setCurrentUser(null); storage.saveCurrentUser(null); setSensorTelemetry(null); setSensorTrend([]); setSessions([]); return; }
+      if (result.status === 401 || result.status === 403) { setCurrentUser(null); storage.saveCurrentUser(null); setSensorTelemetry(null); setSessions([]); return; }
 
       if (result.data) {
         failures = 0;
         setSensorState('ready');
         setHardwareAssigned(result.data.hardwareAssigned);
         setSensorTelemetry(result.data.telemetry);
-        if (result.data.telemetry) {
-          const latest = result.data.telemetry;
-          setSensorTrend((previous) => previous.some((reading) => reading.id === latest.id)
-            ? previous
-            : [...previous, latest].sort(compareSensorSamples).slice(-60));
-        }
       } else {
         failures += 1;
         setSensorState('error');
       }
       const delay = failures ? Math.min(30_000, 5_000 * 2 ** (failures - 1)) : Math.max(0, 5_000 - (Date.now() - startedAt));
       latestTimer = window.setTimeout(() => void loadLatest(), delay);
-    };
-
-    const loadTrend = async () => {
-      if (!active || trendController) return;
-      trendController = new AbortController();
-      const timeout = window.setTimeout(() => trendController?.abort(), 8_000);
-      const result = await apiJson<{ readings: SensorTelemetry[] }>("/api/sensors/trend", { signal: trendController.signal });
-      window.clearTimeout(timeout);
-      trendController = undefined;
-      if (!active) return;
-      if (Array.isArray(result.data?.readings)) {
-        setTrendState('ready');
-        setSensorTrend((previous) => {
-          const merged = new Map(result.data!.readings.map((reading) => [reading.id, reading]));
-          for (const reading of previous) merged.set(reading.id, reading);
-          return [...merged.values()].sort(compareSensorSamples).slice(-60);
-        });
-      } else setTrendState('error');
-      trendTimer = window.setTimeout(() => void loadTrend(), 30_000);
     };
 
     const reconnect = () => {
@@ -828,22 +796,12 @@ export default function App() {
     };
 
     void loadLatest();
-    void loadTrend();
-    retryTrendRef.current = () => {
-      if (!active || trendController) return;
-      window.clearTimeout(trendTimer);
-      setTrendState('loading');
-      void loadTrend();
-    };
     window.addEventListener("online", reconnect);
 
     return () => {
       active = false;
       window.clearTimeout(latestTimer);
-      window.clearTimeout(trendTimer);
       latestController?.abort();
-      trendController?.abort();
-      retryTrendRef.current = null;
       window.removeEventListener("online", reconnect);
     };
   }, [currentUser?.id, currentUser?.phone, currentUser?.fishpenAssignment?.deviceId]);
@@ -990,20 +948,6 @@ export default function App() {
     }, SENSOR_ANALYSIS_DELAY_MS);
   }, [currentUser?.id, sensorTelemetry?.deviceName, sensorTelemetry?.recordedAt]);
 
-  const testSms = async () => {
-    if (!currentUser?.phone) {
-      setSms("Log in using your administrator-provided owner account.");
-      navigate("/login");
-      return;
-    }
-    const result = await postJson<SmsResult>("/api/sms/test", { phone: currentUser.phone });
-    if (result.data?.ok) {
-      setSms(`Real iProgSMS test message queued for ${currentUser.phone}.`);
-      return;
-    }
-    setSms(result.error || result.data?.message || "SMS test failed. Check your iProgSMS token and credits.");
-  };
-
   const exportCsv = (filtered: SessionRecord[]) => {
     const rows = [
       ["Date/Time", "pH", "Temp", "DO", "Turbidity (NTU)", "Best Fish / Preliminary Match", "Score / Measured Fit", "Measured Parameter Status", "Coverage", "Turbidity output"],
@@ -1046,7 +990,6 @@ export default function App() {
           setParams(defaultParams);
           setHasAnalyzed(false);
           setSensorTelemetry(null);
-          setSensorTrend([]);
           setSensorAnalysis(null);
           setSessions(storage.sessions(user));
           setSms("");
@@ -1068,7 +1011,6 @@ export default function App() {
     setParams(defaultParams);
     setHasAnalyzed(false);
     setSensorTelemetry(null);
-    setSensorTrend([]);
     setSensorAnalysis(null);
     setSessions(storage.sessions(null));
     navigate("/login");
@@ -1112,9 +1054,6 @@ export default function App() {
           sensorTelemetry={sensorTelemetry}
           sensorState={sensorState}
           hardwareAssigned={hardwareAssigned}
-          sensorTrend={sensorTrend}
-          trendState={trendState}
-          retryTrend={() => retryTrendRef.current?.()}
           now={clock.getTime()}
           sessions={sessions}
           fishDb={fishDb}
@@ -1145,7 +1084,7 @@ export default function App() {
 
       {farmerPath === "/harvest" && <HarvestPage currentUser={currentUser} lang={lang} fishDb={fishDb} navigate={navigate} leaveGuard={harvestLeaveGuard} />}
 
-      {farmerPath.startsWith('/profile') && <ProfilePage currentUser={currentUser} lang={lang} telemetry={sensorTelemetry} now={clock.getTime()} focusDevice={farmerPath === '/profile/device-sms'} onTestSms={hasAnalyzed && scores.length ? testSms : undefined} />}
+      {farmerPath.startsWith('/profile') && <ProfilePage currentUser={currentUser} lang={lang} telemetry={sensorTelemetry} now={clock.getTime()} focusDevice={farmerPath === '/profile/device-sms'} />}
       </div>
 
       {authOpen && (
@@ -1157,7 +1096,6 @@ export default function App() {
             setParams(defaultParams);
             setHasAnalyzed(false);
             setSensorTelemetry(null);
-            setSensorTrend([]);
             setSensorAnalysis(null);
             setSms("");
           }}
@@ -1204,9 +1142,6 @@ function AnalysisPage({
   sensorTelemetry,
   sensorState,
   hardwareAssigned,
-  sensorTrend,
-  trendState,
-  retryTrend,
   now,
   sessions,
   fishDb,
@@ -1229,9 +1164,6 @@ function AnalysisPage({
   sensorTelemetry: SensorTelemetry | null;
   sensorState: RequestState;
   hardwareAssigned?: boolean;
-  sensorTrend: SensorTelemetry[];
-  trendState: RequestState;
-  retryTrend: () => void;
   now: number;
   sessions: SessionRecord[];
   fishDb: FishSpecies[];
@@ -1271,8 +1203,7 @@ function AnalysisPage({
       </div>
       {!showManual && <>
         <LiveMonitoringOverview telemetry={sensorTelemetry} requestState={sensorState} hardwareAssigned={hardwareAssigned} lang={lang} now={now} onManual={() => onModeChange(true)} />
-        <WaterQualityTrends readings={sensorTrend} state={trendState} now={now} lang={lang} onRetry={retryTrend}
-          connection={sensorState === 'loading' ? 'checking' : sensorState === 'error' ? 'unverified' : !sensorTelemetry ? 'no-upload' : sensorConnectionState(sensorTelemetry, now)} />
+        <WaterQualityTrends key={ownerId} now={now} lang={lang} />
         <SensorFishComparison key={`${ownerId}:${sensorTelemetry?.assignmentId ?? sensorTelemetry?.deviceId ?? 'none'}`}
           telemetry={sensorTelemetry} live={sensorFresh} fish={fishDb} rule={proposedTurbidityRule} lang={lang} />
       </>}
@@ -1473,23 +1404,24 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
   lang: Lang; now: number; onManual: () => void;
 }) {
   const tl = lang === 'tl';
-  const live = requestState === 'ready' && sensorConnectionState(telemetry, now) === 'live';
+  const connection = sensorConnectionState(telemetry, now);
+  const live = requestState === 'ready' && connection === 'live';
   const values = monitoringValues(telemetry);
   const statuses = monitoringStatuses(values, proposedTurbidityRule);
   const assessed = Object.values(statuses).filter(status => status !== null);
   const tone = !live || !assessed.length ? 'neutral' : assessed.includes('critical') ? 'critical' : assessed.includes('warning') ? 'warning' : 'safe';
   const overall = tone === 'neutral' ? (tl ? 'Walang live na pagtatasa' : 'No live assessment') : shortStatusText(tone, lang);
-  const lastUpload = telemetry ? Date.parse(telemetry.receivedAt || telemetry.recordedAt) : NaN;
-  const online = Number.isFinite(lastUpload) && Math.max(0, now - lastUpload) < SENSOR_OFFLINE_MS;
+  const receivedTime = telemetry ? Date.parse(telemetry.receivedAt ?? telemetry.recordedAt) : NaN;
+  const recentlyUploaded = Number.isFinite(receivedTime) && now - receivedTime < SENSOR_OFFLINE_MS;
   const deviceLabel = requestState === 'loading' ? (tl ? 'Sinusuri...' : 'Checking...') : requestState === 'error' ? (tl ? 'Hindi makumpirma' : 'Unable to verify')
     : hardwareAssigned === false ? (tl ? 'Walang nakatalagang ESP32' : 'No monitoring device is currently assigned to your fishpen.')
-      : telemetry ? (online ? 'Online' : 'Offline') : (tl ? 'Wala pang upload' : 'No upload yet');
+      : !telemetry ? (tl ? 'Wala pang upload' : 'No upload yet') : !recentlyUploaded ? (tl ? 'Offline ang device' : 'Device offline')
+        : !live ? (tl ? 'Lumang sukat' : 'Stale reading') : 'Live';
   const sampleTime = telemetry ? Date.parse(telemetry.sampledAt ?? telemetry.recordedAt) : NaN;
   const turbidity = sensorTurbidityDisplay(telemetry?.turbidityNtu, telemetry?.voltage, telemetry?.turbidityEstimated);
   const available = Object.values({ ...values, turbidity: turbidity.value }).filter(value => value !== null).length;
   const coverage = live && available > 0 ? (tl ? `${available}/4 may sukat` : `${available}/4 readings available`) : '';
   const turbidityExcluded = live && assessed.length > 0 && turbidity.value !== null && statuses.turbidity === null;
-  const freshness = live ? 'Live' : tl ? 'Lumang sukat' : 'Stale';
   const Condition = tone === 'safe' ? Check : tone === 'neutral' ? Activity : AlertTriangle;
   return <section className="dashboard-monitor" aria-label={tl ? 'Kasalukuyang mga sukat' : 'Current measurements'}>
     <div className="dashboard-monitor-grid">
@@ -1516,18 +1448,16 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
           </strong>
           {status ? <span className={measurementBadge(status)}>{shortStatusText(status, lang)}</span>
             : displayPreview ? <span className={measurementBadge(displayPreview)}>{turbidityStatusLabel(displayPreview, tl)}</span>
-              : <span className="dashboard-metric-neutral">{output === '\u2014'
-                ? (tl ? 'Walang valid na sukat' : 'No valid reading') : (tl ? 'Hindi tinatasa' : 'Not assessed')}</span>}
-          {isTurbidity && value !== null && <span className="dashboard-metric-neutral">
-            {freshness}
-          </span>}
+              : value === null ? <span className="dashboard-metric-neutral">{tl ? 'Walang valid na sukat' : 'No valid reading'}</span>
+                : live ? <span className="dashboard-metric-neutral">{tl ? 'Hindi tinatasa' : 'Not assessed'}</span> : null}
+          {isTurbidity && value !== null && live && <span className="dashboard-metric-neutral">Live</span>}
         </article>;
       })}
     </div>
     <div className="dashboard-device-line">
       <span><Radio size={15} aria-hidden="true" />{telemetry ? `${telemetry.deviceName} · ${deviceLabel}` : deviceLabel}</span>
       {telemetry && <span>{telemetry.sampledAt === null ? (tl ? 'Hindi alam ang oras ng sukat' : 'Sample time unknown')
-        : Number.isFinite(sampleTime) ? `${new Date(sampleTime).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} (PHT) · ${freshness}` : ''}</span>}
+        : Number.isFinite(sampleTime) ? `${live ? '' : (tl ? 'Huling sukat: ' : 'Last reading: ')}${new Date(sampleTime).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} (PHT)` : ''}</span>}
       {tone === 'neutral' ? <button type="button" className="soft-button" onClick={onManual}>{tl ? 'Manu-manong pagsusuri' : 'Open manual test'}</button>
         : <a href="#farmer-recommended-actions">{tl ? 'Mga rekomendasyon' : 'View sensor recommendations'}</a>}
     </div>
@@ -2425,7 +2355,7 @@ function AuthPage({ navigate, onLogin }: { initialMode?: 'login' | 'register'; t
   return <OwnerLogin navigate={navigate} onLogin={onLogin} />;
 }
 
-function ProfilePage({ currentUser, lang, telemetry, now, focusDevice, onTestSms }: { currentUser: AppUser; lang: Lang; telemetry: SensorTelemetry | null; now: number; focusDevice: boolean; onTestSms?: () => void }) {
+function ProfilePage({ currentUser, lang, telemetry, now, focusDevice }: { currentUser: AppUser; lang: Lang; telemetry: SensorTelemetry | null; now: number; focusDevice: boolean }) {
   const tl = lang === 'tl';
   const deviceSection = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -2434,7 +2364,7 @@ function ProfilePage({ currentUser, lang, telemetry, now, focusDevice, onTestSms
     return () => cancelAnimationFrame(frame);
   }, [focusDevice]);
   return <main className="space-y-6">
-    <header><h1>{tl ? 'Account at Settings' : 'Account & Settings'}</h1></header>
+    <header><h1>{farmerAccountLabel(lang)}</h1></header>
     <div className="farmer-account-grid">
       <section className="card p-4 sm:p-5" aria-labelledby="farmer-profile-heading">
         <h2 id="farmer-profile-heading" className="flex items-center gap-2 text-lg font-bold"><User size={20} className="text-teal-700" aria-hidden="true" />{tl ? 'Aking Profile' : 'My Profile'}</h2>
@@ -2446,7 +2376,6 @@ function ProfilePage({ currentUser, lang, telemetry, now, focusDevice, onTestSms
       <div className="farmer-device-settings space-y-4" ref={deviceSection} tabIndex={-1} aria-label={tl ? 'Device at SMS' : 'Device & SMS Settings'}>
         <ConnectEsp32 lang={lang} telemetry={telemetry} now={now} />
         <FishpenSmsSettings key={currentUser.id} ownerId={currentUser.id} lang={lang} />
-        {onTestSms && <button type="button" className="soft-button" onClick={onTestSms}>{tl ? 'Subukan ang SMS alert' : 'Test SMS Alert'}</button>}
       </div>
     </div>
   </main>;

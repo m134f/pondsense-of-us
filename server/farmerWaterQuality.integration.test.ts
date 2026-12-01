@@ -69,7 +69,8 @@ test('water quality aggregates persisted sources, retains attribution, and is ad
       const endpoint = `${base}/api/admin/farmer-water-quality`;
       assert.equal((await fetch(endpoint)).status, 401);
       assert.equal((await fetch(endpoint, { headers: { Cookie: await session('farmer') } })).status, 403);
-      const result = await fetch(endpoint, { headers: { Cookie: await session('admin') } });
+      const headers = { Cookie: await session('admin') };
+      const result = await fetch(endpoint, { headers });
       assert.equal(result.status, 200, await result.clone().text());
       assert.equal(result.headers.get('cache-control'), 'no-store');
       const report = await result.json() as FarmerWaterReport;
@@ -89,6 +90,33 @@ test('water quality aggregates persisted sources, retains attribution, and is ad
       const [[manualRow]] = await db.query<RowDataPacket[]>('SELECT dissolved_oxygen, turbidity FROM water_readings WHERE user_id = 6');
       assert.deepEqual({ ...manualRow }, { dissolved_oxygen: null, turbidity: null });
       assert.ok(!JSON.stringify(report).includes('turbidity'));
+
+      await db.query(`INSERT INTO water_readings (user_id,input_mode,recorded_at,ph) VALUES
+        (4,'manual','2021-06-01 15:59:59',7),
+        (4,'manual','2021-06-01 16:00:00',7.2),
+        (4,'manual','2021-06-02 15:59:59',9.5),
+        (4,'manual','2021-06-02 16:00:00',7);
+        INSERT INTO sensor_telemetry VALUES
+          (10,2,20,'2021-06-02 15:58:00','2021-06-02 16:01:00',8.8,NULL,NULL,NULL,TRUE),
+          (11,2,20,'2021-06-02 15:59:00','2021-06-02 16:01:00',9.5,NULL,NULL,NULL,FALSE),
+          (12,3,NULL,'2021-06-02 16:00:00','2021-06-02 16:01:00',7,NULL,NULL,NULL,TRUE);`);
+      const dateUrl = `${endpoint}?from=2021-06-02&to=2021-06-02`;
+      assert.equal((await fetch(dateUrl, { headers: { Cookie: await session('farmer') } })).status, 403);
+      const dated = await fetch(dateUrl, { headers });
+      assert.equal(dated.status, 200, await dated.clone().text());
+      assert.equal(dated.headers.get('cache-control'), 'no-store');
+      const dateReport = await dated.json() as FarmerWaterReport;
+      assert.deepEqual(dateReport.range, { from: '2021-06-02', to: '2021-06-02' });
+      assert.deepEqual(dateReport.totals, { safe: 0, warning: 1, critical: 1, noData: 2 });
+      const dateById = new Map(dateReport.farmers.map(row => [row.id, row]));
+      assert.deepEqual(dateById.get(4)?.counts, { safe: 1, warning: 0, critical: 1 });
+      assert.equal(dateById.get(4)?.latest?.assessedAt, '2021-06-02T15:59:59Z');
+      assert.equal(dateById.get(2)?.latest?.assessedAt, '2021-06-02T15:58:00Z');
+      assert.equal(dateById.get(2)?.latest?.previousAssignment, true);
+      assert.equal(dateById.get(3)?.latest, null);
+      for (const invalid of ['?from=2021-06-02', '?from=2021-06-03&to=2021-06-02', '?from=2021-02-30&to=2021-03-01']) {
+        assert.equal((await fetch(`${endpoint}${invalid}`, { headers })).status, 400);
+      }
     } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
   } finally {
     if (fixture) await db.query(`DROP DATABASE ${fixture}`);

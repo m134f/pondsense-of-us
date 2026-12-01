@@ -1,13 +1,16 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, TrendingUp } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis, usePlotArea, useXAxisInverseDataSnapScale } from 'recharts';
-import { filterTrendReadings, makeTrendSeries, trendParameters, trendRanges, type TrendParameter, type TrendRange, type TrendReading } from '../lib/sensorTrends';
+import { filterTrendReadings, makeTrendSeries, trendParameters, trendRanges, trendWindowStart, type TrendParameter, type TrendRange, type TrendReading } from '../lib/sensorTrends';
 import { approximateTurbidityNote, sensorTurbidityText } from '../lib/turbidityOutput';
+import { apiJson } from '../lib/api';
 
 type Lang = 'en' | 'tl';
 type Point = ReturnType<typeof makeTrendSeries>['rows'][number];
 type PlotRow = { time: number; values: Record<TrendParameter, Point> };
-type Connection = 'live' | 'stale' | 'offline' | 'checking' | 'unverified' | 'no-upload';
+type TrendResult = { days: TrendRange; readings: TrendReading[]; bucketed: boolean; state: 'loading' | 'ready' | 'error' };
+const noReadings: TrendReading[] = [];
+const dayMs = 86_400_000;
 
 const metadata = {
   ph: { en: 'pH', tl: 'pH', axis: 'pH', unit: 'pH', color: '#7645b3' },
@@ -37,10 +40,42 @@ function SampleTap({ pick }: { pick: (time: number) => void }) {
     }} />;
 }
 
-export function WaterQualityTrends({ readings, state, connection, now, lang, onRetry }: {
-  readings: TrendReading[]; state: 'loading' | 'ready' | 'error'; connection: Connection; now: number; lang: Lang; onRetry: () => void;
-}) {
+export function WaterQualityTrends({ now, lang }: { now: number; lang: Lang }) {
   const [days, setDays] = useState<TrendRange>(1);
+  const [result, setResult] = useState<TrendResult | null>(null);
+  const [retry, setRetry] = useState(0);
+  const current = result?.days === days ? result : null;
+  const readings = current?.readings ?? noReadings;
+  const state = current?.state ?? 'loading';
+  const bucketed = current?.bucketed ?? false;
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+    let timeout: number | undefined;
+    let controller: AbortController | undefined;
+    const load = async () => {
+      controller = new AbortController();
+      timeout = window.setTimeout(() => controller?.abort(), 8_000);
+      const response = await apiJson<{ days?: TrendRange; readings: TrendReading[] }>(`/api/sensors/trend?days=${days}`, { signal: controller.signal });
+      window.clearTimeout(timeout);
+      if (!active) return;
+      const data = response.data;
+      if (Array.isArray(data?.readings)) {
+        setResult({ days, readings: data.readings, bucketed: data.days === days, state: 'ready' });
+      } else setResult(previous => ({
+        days, readings: previous?.days === days ? previous.readings : noReadings,
+        bucketed: previous?.days === days && previous.bucketed, state: 'error'
+      }));
+      timer = window.setTimeout(() => void load(), days === 1 ? 30_000 : 300_000);
+    };
+    void load();
+    return () => {
+      active = false;
+      controller?.abort();
+      window.clearTimeout(timer);
+      window.clearTimeout(timeout);
+    };
+  }, [days, retry]);
   const [hidden, setHidden] = useState<TrendParameter[]>([]);
   const [selectedTime, setSelectedTime] = useState<number | null>(null);
   const plotRef = useRef<HTMLDivElement>(null);
@@ -63,13 +98,13 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
   }, []);
   const tl = lang === 'tl';
   const locale = tl ? 'fil-PH' : 'en-PH';
-  const { points, untimedIds } = useMemo(() => filterTrendReadings(readings, days, now), [readings, days, now]);
+  const { points, untimedIds } = useMemo(() => filterTrendReadings(readings, days, now, bucketed), [readings, days, now, bucketed]);
   const series = useMemo(() => ({
-    ph: makeTrendSeries(points, 'ph', untimedIds),
-    temperature: makeTrendSeries(points, 'temperature', untimedIds),
-    dissolvedOxygen: makeTrendSeries(points, 'dissolvedOxygen', untimedIds),
-    turbidity: makeTrendSeries(points, 'turbidity', untimedIds)
-  }), [points, untimedIds]);
+    ph: makeTrendSeries(points, 'ph', untimedIds, bucketed ? days : undefined),
+    temperature: makeTrendSeries(points, 'temperature', untimedIds, bucketed ? days : undefined),
+    dissolvedOxygen: makeTrendSeries(points, 'dissolvedOxygen', untimedIds, bucketed ? days : undefined),
+    turbidity: makeTrendSeries(points, 'turbidity', untimedIds, bucketed ? days : undefined)
+  }), [points, untimedIds, days, bucketed]);
   const rows: PlotRow[] = points.map(([time], i) => ({ time, values: {
     ph: series.ph.rows[i], temperature: series.temperature.rows[i],
     dissolvedOxygen: series.dissolvedOxygen.rows[i], turbidity: series.turbidity.rows[i]
@@ -81,9 +116,13 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
   const start = rows[0]?.time ?? now, end = rows[rows.length - 1]?.time ?? now;
   const span = end - start;
   const padding = span ? Math.ceil(span * .02) : 30_000;
-  const domain: [number, number] = [start - padding, end + padding];
+  const calendarStart = trendWindowStart(days, now);
+  const domain: [number, number] = days === 1 ? [start - padding, end + padding] : [calendarStart, calendarStart + days * dayMs - 1];
   const divisions = size.width < 420 ? 2 : 4;
-  const timeTicks = span ? Array.from({ length: divisions + 1 }, (_, i) => start + Math.round(i * span / divisions)) : [start];
+  const dateDivisions = days === 7 && size.width >= 760 ? 6 : divisions;
+  const timeTicks = days !== 1 ? Array.from({ length: dateDivisions + 1 }, (_, i) =>
+    calendarStart + (Math.round(i * (days - 1) / dateDivisions) + .5) * dayMs)
+    : span ? Array.from({ length: divisions + 1 }, (_, i) => start + Math.round(i * span / divisions)) : [start];
   const stamp = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
   const sampleDate = new Intl.DateTimeFormat(locale, {
     timeZone: 'Asia/Manila', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit'
@@ -91,8 +130,8 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
   const sampleRange = !rows.length ? null : start === end ? sampleDate.format(start)
     : typeof sampleDate.formatRange === 'function' ? sampleDate.formatRange(start, end)
       : `${sampleDate.format(start)} - ${sampleDate.format(end)}`;
-  const tick = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Manila', ...(span >= 86_400_000
-    ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit', ...(span < 300_000 ? { second: '2-digit' } : {}) }) });
+  const tick = new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Manila', ...(days === 7 ? { weekday: 'short', month: 'short', day: 'numeric' }
+    : days === 30 ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit', ...(span < 300_000 ? { second: '2-digit' } : {}) }) });
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   const noReading = tl ? 'Walang sukat' : 'No reading';
   const label = (row: PlotRow, key: TrendParameter) => {
@@ -107,16 +146,10 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
   ))}</dl></>;
   const picked = rows.find(row => row.time === selectedTime);
   const rangeName = (choice: TrendRange) => choice === 1 ? (tl ? '24 Oras' : '24 Hours') : `${choice} ${tl ? 'Araw' : 'Days'}`;
-  const deviceMessage = {
-    live: '', checking: '',
-    'no-upload': tl ? 'Wala pang upload mula sa ESP32.' : 'The ESP32 has not uploaded a reading yet.',
-    stale: tl ? 'Lumang sukat ang pinakahuling sample.' : 'The latest sample is stale.',
-    offline: tl ? 'Offline ang device. Ipinapakita ang mga naitalang sukat.' : 'Device offline. Showing recorded history.',
-    unverified: tl ? 'Hindi makumpirma ang koneksiyon ng device.' : 'Unable to verify the device connection.'
-  }[connection];
   const noData = !shown.length ? (tl ? 'Pumili ng linya.' : 'No series selected.') : state === 'loading' ? (tl ? 'Kinukuha ang mga tala...' : 'Loading historical readings...') :
     state === 'error' && !readings.length ? (tl ? 'Hindi makuha ang mga tala.' : 'Historical readings unavailable.') :
-      !readings.length ? (tl ? 'Wala pang naitalang sukat' : 'No historical readings yet') :
+      !readings.length ? (bucketed ? (tl ? 'Walang sukat sa napiling panahon.' : 'No readings for this period.')
+        : (tl ? 'Wala pang naitalang sukat' : 'No historical readings yet')) :
         (tl ? 'Walang valid na sukat sa napiling panahon at parameter.' : 'No valid readings for the selected period and parameters.');
 
   return <section className="water-quality-trends dashboard-trend" aria-labelledby="water-quality-trends-heading">
@@ -169,10 +202,14 @@ export function WaterQualityTrends({ readings, state, connection, now, lang, onR
       <span>{tl ? `${rows.length} sample · PHT` : `${rows.length} samples · PHT`}{plotted.length > 1 && (tl ? ' · Magkakahiwalay na scale' : ' · Independent scales')}</span>
       {sampleRange && <span>{tl ? 'Oras ng mga sample' : 'Sample timestamps'}: {sampleRange} (PHT)</span>}
       {plotted.includes('turbidity') && <span>{approximateTurbidityNote(tl)}</span>}
-      {deviceMessage && <span>{deviceMessage}</span>}
-      {readings.length >= 60 && <span>{tl ? 'Hanggang 60 pinakahuling tala.' : 'Up to 60 recent samples.'}</span>}
+      {bucketed && rows.length > 0 && <span>{days === 1 ? (tl ? 'Huling sukat kada 15 minuto.' : 'Latest reading per 15 minutes.')
+        : (tl ? 'Huling sukat kada araw.' : 'Latest reading per day.')}</span>}
+      {!bucketed && readings.length >= 60 && <span>{tl ? 'Hanggang 60 pinakahuling tala.' : 'Up to 60 recent samples.'}</span>}
       {untimedIds.length > 0 && <span>{tl ? `${untimedIds.length} sample na walang tiyak na oras` : `${untimedIds.length} untimed samples omitted`}</span>}
-      {state === 'error' && <button type="button" className="soft-button" onClick={onRetry}>{tl ? 'Subukan muli' : 'Try again'}</button>}
+      {state === 'error' && <button type="button" className="soft-button" onClick={() => {
+        setResult(previous => previous && { ...previous, state: 'loading' });
+        setRetry(value => value + 1);
+      }}>{tl ? 'Subukan muli' : 'Try again'}</button>}
     </div>
     {picked && <div className="dashboard-trend-tooltip dashboard-trend-picked" role="status">{sampleDetails(picked)}</div>}
     {rows.length > 0 && shown.length > 0 && <details className="dashboard-trend-readings">

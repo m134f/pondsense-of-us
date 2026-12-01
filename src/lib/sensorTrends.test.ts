@@ -1,12 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareClassC, compareTurbidityResearch, filterTrendReadings, makeTrendSeries, type TrendReading } from './sensorTrends';
+import { compareClassC, compareTurbidityResearch, filterTrendReadings, makeTrendSeries, parseTrendRange, trendWindowStart, type TrendReading } from './sensorTrends';
 
 const now = Date.parse('2026-11-23T03:00:00Z');
 const day = 86_400_000;
 function row(id: number, age: number, changes: Partial<TrendReading> = {}): TrendReading {
   return { id, sampledAt: new Date(now - age).toISOString(), ph: 7, temperatureC: 29, turbidityNtu: 90, ...changes };
 }
+
+test('trend ranges are limited to predefined windows and long ranges use Manila calendar boundaries', () => {
+  assert.deepEqual(['1', '7', '30', '8', ['7'], '', undefined].map(parseTrendRange), [1, 7, 30, null, null, null, null]);
+  const midnight = Date.parse('2026-11-23T16:00:00Z');
+  assert.equal(new Date(trendWindowStart(7, midnight - 1)).toISOString(), '2026-11-16T16:00:00.000Z');
+  assert.equal(new Date(trendWindowStart(7, midnight)).toISOString(), '2026-11-17T16:00:00.000Z');
+  assert.equal(new Date(trendWindowStart(30, midnight)).toISOString(), '2026-10-25T16:00:00.000Z');
+  assert.equal(trendWindowStart(1, midnight), midnight - day);
+});
+
+test('daily snapshots connect consecutive days only and never turn missing readings into zero', () => {
+  const input = [row(1, 6 * day + 12 * 3_600_000), row(2, 6 * day), row(3, 5 * day), row(4, 3 * day),
+    row(5, 2 * day, { ph: null }), row(6, day)];
+  const { points } = filterTrendReadings(input, 7, now, true);
+  const { rows } = makeTrendSeries(points, 'ph', [], 7);
+  assert.deepEqual(points.map(([, reading]) => reading.id), [2, 3, 4, 5, 6]);
+  assert.deepEqual(rows.map(({ segment, value }) => [segment, value]), [[0, 7], [0, 7], [1, 7], [null, null], [2, 7]]);
+});
 
 test('date windows use sampled time only; legacy receipts, invalid dates and future readings stay excluded', () => {
   const receiptOnly = { ...row(5, 0, { sampledAt: null }), recordedAt: new Date(now).toISOString() };

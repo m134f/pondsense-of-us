@@ -154,30 +154,31 @@ async function main() {
     await page.goto(url);
     await turbidity.getByText('Critical', { exact: true }).waitFor();
     await section.getByText('Turbidity: Not assessed', { exact: true }).waitFor();
+    const overview = page.getByRole('region', { name: 'Current measurements' });
+    const deviceStatus = overview.locator('.dashboard-device-line');
     for (scenario of ['stale', 'missing']) {
       await page.goto(url);
       await section.getByText('No live sensor recommendation is available.').waitFor();
       assert.equal(await section.getByRole('article').count(), 0);
       if (scenario === 'stale') {
         await turbidity.getByText('61.79 NTU', { exact: true }).waitFor();
-        await turbidity.getByText('Stale', { exact: true }).waitFor();
-        await turbidity.getByText('Not assessed', { exact: true }).waitFor();
+        await deviceStatus.getByText('Last reading:', { exact: false }).waitFor();
+        assert.equal(await turbidity.getByText(/Stale|Not assessed/).count(), 0);
         assert.equal(await turbidity.getByText(/^(Safe|Warning|Critical)$/).count(), 0);
         await comparison.getByText('Waiting for fresh sensor readings.').waitFor();
         assert.equal(await analyze.isEnabled(), false);
       } else assert.equal(await turbidity.getByText(/^(Safe|Warning|Critical)$/).count(), 0);
     }
-    const overview = page.getByRole('region', { name: 'Current measurements' });
-    const deviceStatus = overview.locator('.dashboard-device-line');
     scenario = 'unassigned';
     await deviceStatus.getByText('No monitoring device is currently assigned to your fishpen.', { exact: true }).waitFor({ timeout: 12_000 });
     scenario = 'assigned-waiting';
     await deviceStatus.getByText('No upload yet', { exact: true }).waitFor({ timeout: 12_000 });
     scenario = 'assigned-live';
-    await deviceStatus.getByText(/Test ESP32.*Online/).waitFor({ timeout: 12_000 });
+    await deviceStatus.getByText(/Test ESP32.*Live/).waitFor({ timeout: 12_000 });
     await overview.getByRole('article', { name: 'Dissolved Oxygen', exact: true }).getByText('No valid reading', { exact: true }).waitFor();
     scenario = 'assigned-offline';
-    await deviceStatus.getByText(/Test ESP32.*Offline/).waitFor({ timeout: 12_000 });
+    await deviceStatus.getByText(/Test ESP32.*Device offline/).waitFor({ timeout: 12_000 });
+    await deviceStatus.getByRole('button', { name: 'Open manual test' }).waitFor();
     scenario = 'unassigned';
     await deviceStatus.getByText('No monitoring device is currently assigned to your fishpen.', { exact: true }).waitFor({ timeout: 12_000 });
     assert.equal(await overview.getByText(/Test ESP32/).count(), 0);

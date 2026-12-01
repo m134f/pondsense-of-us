@@ -40,7 +40,10 @@ export function FishpenSmsSettings({ ownerId, lang }: { ownerId: string | number
           <dt className="font-medium text-slate-800">{t('Automatic water SMS', 'Awtomatikong SMS para sa tubig')}</dt>
           <dd className={`rounded px-2 py-1 text-xs font-bold ${ready ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{automaticStatus}</dd>
         </dl>
-        <p>{t('Only confirmed Critical sensor readings can trigger a text. Manual tests and warnings do not.', 'Kumpirmadong kritikal na sukat ng sensor lang ang puwedeng magpadala ng SMS. Hindi kasama ang manual test at babala.')}</p>
+        <p>{data.policy.reviewed
+          ? t('Only confirmed Critical sensor readings can trigger a text. Manual tests and warnings do not.', 'Kumpirmadong kritikal na sukat ng sensor lang ang puwedeng magpadala ng SMS. Hindi kasama ang manual test at babala.')
+          : t('Automatic water alerts are off until the alert rules are reviewed. Enabled recipients are saved but will not receive these alerts yet.',
+            'Naka-off muna ang awtomatikong SMS habang sinusuri ang mga tuntunin sa alert. Naka-save ang mga tatanggap pero hindi pa sila makatatanggap ng mga alert na ito.')}</p>
         {pen ? <dl className="grid gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2">
           <div><dt>{t('Fishpen owner', 'May-ari ng fishpen')}</dt><dd className="mt-1 font-semibold text-slate-900">{status(data.ownerPhone, pen.owner_enabled)}</dd></div>
           <div><dt>{t('Caretaker', 'Tagapag-alaga')}</dt><dd className="mt-1 font-semibold text-slate-900">{status(pen.caretaker_phone, pen.caretaker_enabled)}</dd></div>

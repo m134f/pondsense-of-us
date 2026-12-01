@@ -14,7 +14,7 @@ function ActionMessage({ message }: { message: Message | null }) {
   return message && <p role={message.error ? 'alert' : 'status'} className="admin-notice" data-tone={message.error ? 'warning' : 'good'}>{message.text}</p>;
 }
 
-export function AdminUsers({ openCreate }: { openCreate: boolean }) {
+export function AdminUsers() {
   const users = useAdminResource<{ users: AdminAccount[] }>('/api/admin/users');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
@@ -86,7 +86,7 @@ export function AdminUsers({ openCreate }: { openCreate: boolean }) {
   const statusBadge = (status?: AdminAccount['accountStatus']) => <AdminBadge tone={status === 'ACTIVE' ? 'good' : status === 'SUSPENDED' ? 'warning' : 'neutral'}>{status ? `${status[0]}${status.slice(1).toLowerCase()}` : 'Unknown'}</AdminBadge>;
   return <>
     <AdminHeading title="Users"><AdminRefresh busy={users.busy} refresh={users.refresh} /></AdminHeading>
-    <ProvisionOwner onSaved={users.refresh} initiallyOpen={openCreate} />
+    <ProvisionOwner onSaved={users.refresh} />
     {!owner && <ActionMessage message={message} />}
     <section className="admin-panel">
       <header className="admin-section-heading">

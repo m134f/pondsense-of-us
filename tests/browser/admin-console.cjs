@@ -44,6 +44,8 @@ async function main() {
     let overviewUnavailable = true;
     let unusedDeleted = false;
     let failCreation = true;
+    let failDatedReport = false;
+    const dateRequests = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/api/**', async route => {
       const request = route.request();
@@ -52,6 +54,18 @@ async function main() {
       if (method === 'GET') reads.push(url.pathname);
       else writes.push([method, url.pathname, request.postDataJSON()]);
       if (url.pathname === '/api/admin/overview' && overviewUnavailable) return route.fulfill({ status: 503, json: { message: 'Overview temporarily unavailable.' } });
+      if (url.pathname === '/api/admin/farmer-water-quality' && url.search) {
+        const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+        dateRequests.push({ from, to });
+        if (failDatedReport) return route.fulfill({ status: 503, json: { message: 'Dated records temporarily unavailable.' } });
+        return route.fulfill({ json: {
+          ...qualityReport, range: { from, to }, totals: { safe: 1, warning: 0, critical: 0, noData: 1 },
+          farmers: [
+            { ...qualityReport.farmers[0], latest: assessment('manual', 'safe', `${from}T02:15:00Z`), counts: { safe: 1, warning: 0, critical: 0 } },
+            { ...qualityReport.farmers[1], latest: null, counts: { safe: 0, warning: 0, critical: 0 } }
+          ]
+        } });
+      }
       if (url.pathname === '/api/admin/owners' && method === 'POST' && failCreation) {
         failCreation = false;
         return route.fulfill({ status: 409, json: { message: 'A farmer account already uses this mobile number.' } });
@@ -65,7 +79,6 @@ async function main() {
         unusedDeleted = true;
         return route.fulfill({ json: { deleted: true } });
       }
-      if (url.pathname === '/api/admin/thresholds/5' && method === 'PATCH') Object.assign(tilapia, request.postDataJSON());
       if (url.pathname === '/api/admin/hardware' && method === 'POST') {
         hardware.push({ ...monitor, id: 2, chipId: '001122AABBEE', name: 'Fixture spare', assignmentId: null, farmer: null, fishpen: null, fishpenId: null, lastUpload: null, status: 'Unassigned' });
         return route.fulfill({ status: 201, json: { hardwareId: 2, deviceKey: 'fixture-device-key' } });
@@ -88,9 +101,6 @@ async function main() {
         '/api/admin/hardware/1/assign': { assignmentId: otherAssignment },
         '/api/admin/hardware/1/key': { hardwareId: 1, deviceKey: 'fixture-replacement-key' },
         '/api/admin/owners/2/reset-password': { temporaryPassword: 'fixture-reset' },
-        '/api/admin/telemetry': { readings: [{ id: 1, owner_name: farmer.fullName, device_id: 14, recorded_at: now, sampled_at: null, ph: null, temperature_c: 28, turbidity_voltage: '1.628', water_contact_confirmed: 1 },
-          ...[55, 55.01, 100, 100.01].map((ntu, index) => ({ id: index + 3, device_id: 14, recorded_at: now, turbidity_ntu: ntu, water_contact_confirmed: 1 })),
-          { id: 2, owner_name: 'Not this device', device_id: 15, recorded_at: now, temperature_c: 29 }] },
         '/api/admin/logs': { logs: [{ id: 4, user_id: 2, full_name: farmer.fullName, recorded_at: now, ph: 9, ammonia: 0.5, status: null },
           { id: 5, user_id: 3, full_name: other.fullName, recorded_at: now, ph: 8 }] },
         '/api/admin/water-sms': { logs: [{ id: 8, owner_user_id: 2, log_type: 'incident', fishpen_name: farmer.fishpenName, status: 'accepted' },
@@ -126,13 +136,29 @@ async function main() {
     await monitoring.getByText('1 device', { exact: true }).waitFor();
     await monitoring.getByText(farmer.fullName, { exact: true }).waitFor();
     await monitoring.locator(`time[datetime="${now}"]`).waitFor();
-    await page.locator('.admin-metric dd').filter({ hasText: /^2$/ }).waitFor();
-    assert.deepEqual(await nav.getByRole('link').allTextContents().then(rows => rows.map(s => s.trim())), ['Dashboard', 'Users', 'Thresholds']);
+    await page.getByText('2 total farmers', { exact: true }).waitFor();
+    assert.deepEqual(await nav.getByRole('link').allTextContents().then(rows => rows.map(s => s.trim())), ['Dashboard', 'Users', 'Fish Ranges']);
     assert.equal((await page.locator('.admin-sidebar').boundingBox()).width, 180);
     assert.ok(await page.locator('.admin-sidebar-footer').getByRole('button', { name: 'Logout' }).isVisible());
-    assert.deepEqual(await page.locator('.admin-metric dd').allTextContents(), ['2']);
+    const noDashboardShortcuts = async () => {
+      assert.equal(await page.getByText('Quick actions', { exact: true }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: /^(Create farmer account|Manage devices|Configure thresholds)$/i }).count(), 0);
+    };
+    await noDashboardShortcuts();
     assert.equal(await page.getByText(/Sensor Readings|Critical Alerts Today|Recent Activity|SMS Accepted|Farmer Dashboard|Danger Zone/).count(), 0);
     const quality = page.getByRole('region', { name: 'Farmer Water Quality Records', exact: true }).filter({ has: page.getByRole('heading', { name: 'Farmer Water Quality Records' }) });
+    const deviceLayout = () => monitoring.evaluate(card => {
+      const rect = selector => card.querySelector(selector).getBoundingClientRect();
+      const facts = Array.from(card.querySelectorAll('.admin-monitoring-facts > div'), fact => fact.getBoundingClientRect().top);
+      const actions = rect('.admin-monitoring-actions');
+      const actionRows = new Set(Array.from(card.querySelectorAll('.admin-monitoring-actions > button'), button => button.getBoundingClientRect().top)).size;
+      const settings = rect('.admin-monitoring-advanced summary');
+      return { factRows: new Set(facts).size, actionRows, actionsTop: actions.top, actionsBottom: actions.bottom, settingsTop: settings.top };
+    });
+    const desktopLayout = await deviceLayout();
+    assert.equal(desktopLayout.factRows, 1);
+    assert.equal(desktopLayout.actionsTop, desktopLayout.settingsTop);
+    assert.ok((await quality.getByRole('heading').boundingBox()).y < 425, 'quality records start near the top of the desktop dashboard');
     const qualityTable = quality.getByRole('table', { name: 'Farmer water quality records' });
     await qualityTable.getByText('Outdated', { exact: true }).waitFor();
     await quality.getByText('Statuses reflect measured values only. Manual assessments are preliminary and do not confirm overall water safety.', { exact: true }).waitFor();
@@ -155,16 +181,67 @@ async function main() {
     await quality.getByRole('combobox', { name: 'Filter by assessment source' }).selectOption('all');
     await save('desktop-dashboard');
 
-    await page.getByRole('button', { name: 'Create farmer account' }).click();
+    const dateFilter = quality.getByRole('combobox', { name: 'Filter by date' });
+    const today = new Date(Date.parse(now) + 8 * 3_600_000).toISOString().slice(0, 10);
+    const priorDay = new Date(Date.parse(now) + 8 * 3_600_000 - 86_400_000).toISOString().slice(0, 10);
+    const sampleRow = qualityTable.getByRole('row').filter({ hasText: farmer.fullName });
+    await dateFilter.selectOption('today');
+    await sampleRow.locator(`time[datetime="${today}T02:15:00Z"]`).waitFor();
+    assert.deepEqual(dateRequests.at(-1), { from: today, to: today });
+    await dateFilter.selectOption('yesterday');
+    await sampleRow.locator(`time[datetime="${priorDay}T02:15:00Z"]`).waitFor();
+    assert.deepEqual(dateRequests.at(-1), { from: priorDay, to: priorDay });
+    await dateFilter.selectOption('date');
+    await quality.getByLabel('Assessment date (PHT)').fill('2021-06-02');
+    failDatedReport = true;
+    await quality.getByRole('button', { name: 'Apply dates' }).click();
+    await quality.getByRole('alert').getByText('Dated records temporarily unavailable.').waitFor();
+    assert.equal(await qualityTable.isVisible(), false);
+    failDatedReport = false;
+    await quality.getByRole('button', { name: 'Try again' }).click();
+    await sampleRow.locator('time[datetime="2021-06-02T02:15:00Z"]').waitFor();
+    assert.deepEqual(await quality.locator('.admin-quality-totals dd').allTextContents(), ['1', '0', '0', '1']);
+    await sampleRow.getByText('Measured values in range', { exact: true }).waitFor();
+    await qualityTable.getByText('Not assessed in this period', { exact: true }).waitFor();
+    await quality.getByRole('combobox', { name: 'Filter by water quality status' }).selectOption('safe');
+    assert.equal(await qualityTable.getByText(other.fullName, { exact: true }).count(), 0);
+    await quality.getByRole('combobox', { name: 'Filter by water quality status' }).selectOption('all');
+    await dateFilter.selectOption('custom');
+    await quality.getByLabel('From (PHT)', { exact: true }).fill('2021-06-03');
+    assert.equal(await quality.getByRole('button', { name: 'Apply dates' }).isDisabled(), true);
+    await quality.getByLabel('From (PHT)', { exact: true }).fill('2021-06-01');
+    await quality.getByRole('button', { name: 'Apply dates' }).click();
+    await sampleRow.locator('time[datetime="2021-06-01T02:15:00Z"]').waitFor();
+    assert.deepEqual(dateRequests.at(-1), { from: '2021-06-01', to: '2021-06-02' });
+    await dateFilter.selectOption('all');
+    await qualityTable.getByText('Outdated', { exact: true }).waitFor();
+
+    await open('Users');
+    await page.getByRole('heading', { name: 'Users', exact: true }).waitFor();
+    assert.equal(await page.getByLabel('Farmer name', { exact: true }).isVisible(), false);
+    await page.getByText('Create farmer account', { exact: true }).click();
     assert.ok(await page.getByLabel('Farmer name', { exact: true }).isVisible());
     await page.getByLabel('Farmer name', { exact: true }).fill('New sample farmer');
     await page.getByLabel('Mobile number', { exact: true }).fill('09122222222');
     await page.getByLabel('Assigned fishpen name').fill('New sample pen');
-    await page.getByRole('button', { name: 'Create owner and fishpen' }).click();
+    const createOwner = page.getByRole('button', { name: 'Create owner and fishpen' });
+    const reviewOwner = page.getByRole('dialog', { name: 'Create this farmer account?' });
+    await createOwner.click();
+    await reviewOwner.getByText('Farmer: New sample farmer', { exact: false }).waitFor();
+    await reviewOwner.getByText('Mobile: ending in 2222', { exact: false }).waitFor();
+    await reviewOwner.getByText('Fishpen: New sample pen', { exact: false }).waitFor();
+    assert.doesNotMatch(await reviewOwner.innerText(), /09122222222|\+639122222222/);
+    await reviewOwner.getByRole('button', { name: 'Cancel' }).click();
+    await reviewOwner.waitFor({ state: 'hidden' });
+    assert.ok(!writes.some(([, path]) => path === '/api/admin/owners'));
+    assert.equal(await page.getByLabel('Mobile number', { exact: true }).inputValue(), '09122222222');
+    await createOwner.click();
+    await reviewOwner.getByRole('button', { name: 'Create account', exact: true }).click();
     await toast('Account creation not confirmed.', 'error').waitFor();
     assert.equal(await page.getByText('fixture-password', { exact: true }).count(), 0);
     assert.equal(await page.getByLabel('Farmer name', { exact: true }).inputValue(), 'New sample farmer');
-    await page.getByRole('button', { name: 'Create owner and fishpen' }).click();
+    await createOwner.click();
+    await reviewOwner.getByRole('button', { name: 'Create account', exact: true }).click();
     await toast('Farmer account and fishpen created.').waitFor();
     assert.equal(await page.locator('.swal2-toast').getByText(/fixture-password/).count(), 0);
     await page.getByText('fixture-password', { exact: true }).waitFor();
@@ -191,12 +268,11 @@ async function main() {
     assert.equal(await manual.getByText(other.fullName).count(), 0);
     if (process.env.PONDSENSE_ADMIN_RECORDS_ONLY === '1') {
       await go('/admin/dashboard');
-      await monitoring.getByRole('button', { name: 'View upload history' }).click();
-      const boardDetail = page.getByRole('dialog', { name: 'Shared ESP32' });
-      await boardDetail.getByText('Upload history', { exact: true }).click();
-      await boardDetail.getByRole('table', { name: 'ESP32 uploads' }).getByText('60.65 NTU · Warning', { exact: true }).waitFor();
+      await monitoring.getByText('Online', { exact: true }).waitFor();
+      assert.equal(await monitoring.getByRole('button', { name: 'View upload history' }).count(), 0);
+      assert.ok(!reads.includes('/api/admin/telemetry'));
       assert.deepEqual(errors, []);
-      console.log('Admin farmer records omit ammonia; ESP32 upload history labels estimated NTU and provisional status.');
+      console.log('Admin farmer records omit ammonia, support dates, and do not expose the dashboard upload history.');
       return;
     }
     const download = page.waitForEvent('download');
@@ -255,17 +331,8 @@ async function main() {
     assert.equal(await monitoring.getByRole('button', { name: 'Register Hardware' }).count(), 0);
     assert.equal(await monitoring.getByRole('button', { name: 'Replace Key' }).count(), 0);
     await save('desktop-monitoring-device');
-    await monitoring.getByRole('button', { name: 'View upload history' }).click();
-    const device = page.getByRole('dialog', { name: 'Shared ESP32' });
-    await device.getByText('Upload history', { exact: true }).click();
-    const uploads = device.getByRole('table', { name: 'ESP32 uploads' });
-    await uploads.getByText('Confirmed', { exact: true }).first().waitFor();
-    await uploads.getByText('60.65 NTU · Warning', { exact: true }).waitFor();
-    for (const [ntu, status] of [[55, 'Safe'], [55.01, 'Warning'], [100, 'Warning'], [100.01, 'Critical']]) {
-      await uploads.getByText(`${ntu.toFixed(2)} NTU · ${status}`, { exact: true }).waitFor();
-    }
-    assert.equal(await uploads.getByText('Not this device').count(), 0);
-    await page.keyboard.press('Escape');
+    assert.equal(await monitoring.getByRole('button', { name: 'View upload history' }).count(), 0);
+    assert.ok(!reads.includes('/api/admin/telemetry'));
 
     const changeAssignment = monitoring.getByRole('button', { name: 'Change Assignment', exact: true });
     const assignment = page.getByRole('dialog', { name: 'Change Assignment', exact: true });
@@ -283,6 +350,17 @@ async function main() {
     await targets.selectOption('10');
     await assignment.getByRole('checkbox').check();
     await transfer.click();
+    const reviewTransfer = page.getByRole('dialog', { name: 'Transfer Shared ESP32?', exact: true });
+    await reviewTransfer.getByText(`From: ${farmer.fullName} / ${farmer.fishpenName}`, { exact: false }).waitFor();
+    await reviewTransfer.getByText(`To: ${other.fullName} / ${other.fishpenName}`, { exact: false }).waitFor();
+    await reviewTransfer.getByText('Previous readings and alerts stay with the previous fishpen.', { exact: false }).waitFor();
+    await page.keyboard.press('Escape');
+    await reviewTransfer.waitFor({ state: 'hidden' });
+    assert.ok(!writes.some(([, path]) => path.endsWith('/hardware/1/assign')));
+    assert.equal(await targets.inputValue(), '10');
+    assert.equal(await assignment.getByRole('checkbox').isChecked(), true);
+    await transfer.click();
+    await reviewTransfer.getByRole('button', { name: 'Confirm transfer', exact: true }).click();
     await monitoring.getByText('Other Pen', { exact: true }).waitFor();
     await monitoring.getByText('None for current assignment', { exact: true }).waitFor();
     assert.deepEqual(writes.find(([, path]) => path.endsWith('/hardware/1/assign'))?.[2], { ownerId: 3, fishpenId: 10, confirmedMoved: true, previousAssignmentId: sampleAssignment });
@@ -318,6 +396,9 @@ async function main() {
     await firstAssignment.getByLabel('Farmer and fishpen').selectOption('10');
     await firstAssignment.getByRole('checkbox').check();
     await firstAssignment.getByRole('button', { name: 'Activate assignment' }).click();
+    const reviewActivation = page.getByRole('dialog', { name: 'Assign Shared ESP32?', exact: true });
+    await reviewActivation.getByText('From: Unassigned', { exact: false }).waitFor();
+    await reviewActivation.getByRole('button', { name: 'Confirm assignment', exact: true }).click();
     await monitoring.getByText('Other Pen', { exact: true }).waitFor();
     assert.deepEqual(writes.filter(([, path]) => path.endsWith('/hardware/1/assign')).at(-1)?.[2], { ownerId: 3, fishpenId: 10, confirmedMoved: true });
     assert.ok(!writes.some(([, path]) => path.endsWith('/hardware/1/key')));
@@ -329,33 +410,30 @@ async function main() {
     await keyDialog.getByRole('button', { name: 'Copy Key' }).waitFor();
     await page.keyboard.press('Escape');
 
-    await open('Thresholds');
+    await open('Fish Ranges');
+    await page.getByRole('heading', { name: 'Fish Suitability Ranges' }).waitFor();
     await page.getByRole('heading', { name: 'Tilapia' }).waitFor();
     const species = page.getByLabel('Fish species', { exact: true });
     assert.deepEqual(await species.locator('option').allTextContents(), ['Tilapia', 'Mamali', 'Bangus']);
     assert.equal(await page.getByLabel('Maximum ammonia (mg/L)', { exact: true }).isVisible(), false);
     await species.selectOption('mamali');
-    await page.getByText('No editable ranges are configured for this species.').waitFor();
+    await page.getByText('No configured ranges for this species.').waitFor();
+    await page.getByText('Validation pending', { exact: true }).waitFor();
     await species.selectOption('bangus');
     await page.getByRole('heading', { name: 'Bangus (Milkfish)' }).waitFor();
     await species.selectOption('tilapia');
     await save('desktop-thresholds');
     assert.equal(await page.getByText('Advanced', { exact: true }).count(), 0);
     assert.equal(await page.getByLabel('Maximum ammonia (mg/L)', { exact: true }).count(), 0);
-    await page.getByRole('group', { name: 'pH', exact: true }).getByLabel('Maximum').fill('8.6');
-    await page.getByRole('button', { name: 'Save Thresholds' }).click();
-    const thresholds = page.getByRole('dialog', { name: 'Save thresholds for Tilapia?', exact: true });
-    await thresholds.getByText('pH maximum: 8.5 to 8.6').waitFor();
-    await thresholds.getByRole('button', { name: 'Cancel', exact: true }).click();
+    const phRange = page.locator('.admin-range-grid > div').filter({ hasText: /^pH/ });
+    await phRange.getByText('Min: 6.5', { exact: true }).waitFor();
+    await phRange.getByText('Max: 8.5', { exact: true }).waitFor();
+    assert.equal(await page.locator('.admin-main input, .admin-main [contenteditable]').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Save Thresholds' }).count(), 0);
     assert.ok(!writes.some(([, path]) => path.endsWith('/thresholds/5')));
-    await page.getByRole('button', { name: 'Save Thresholds' }).click();
-    await thresholds.getByRole('button', { name: 'Save thresholds', exact: true }).click();
-    await toast('Thresholds saved for Tilapia.').waitFor();
-    assert.deepEqual(writes.find(([, path]) => path.endsWith('/thresholds/5'))?.[2], { optimal_ph_max: 8.6 });
     assert.equal(await page.getByText(/Turbidity alert proposal|Voltage-to-NTU calculator|Not a DENR or LLDA standard/).count(), 0);
     assert.ok(!reads.includes('/api/admin/turbidity-alert-rule'));
     assert.equal(tilapia.optimal_turb_max, 100);
-    tilapia.optimal_ph_max = '8.5';
 
     assert.ok(!reads.includes('/api/admin/security/devices'));
     assert.equal(await page.locator('.admin-topbar').getByRole('button').count(), 0);
@@ -387,17 +465,37 @@ async function main() {
     assert.deepEqual(writes.filter(([method]) => method === 'DELETE'), [
       ['DELETE', '/api/admin/owners/2', { confirm: 'DELETE' }], ['DELETE', '/api/admin/owners/4', { confirm: 'DELETE' }]
     ]);
-    const pages = { Dashboard: 'dashboard', Users: 'users', Thresholds: 'thresholds' };
+    const pages = { Dashboard: 'dashboard', Users: 'users', 'Fish Ranges': 'thresholds' };
     for (const width of [320, 390, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       for (const [target, slug] of Object.entries(pages)) {
         await open(target);
-        await page.locator('.admin-main h1').filter({ hasText: target }).waitFor();
+        await page.getByRole('heading', { name: target === 'Fish Ranges' ? 'Fish Suitability Ranges' : target, level: 1 }).waitFor();
+        if (target === 'Dashboard') await noDashboardShortcuts();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), target + ' clips at ' + width);
         if (width === 390) {
-          if (target === 'Users') await page.getByRole('table', { name: 'Farmer accounts' }).waitFor();
-          if (target === 'Thresholds') await page.getByRole('heading', { name: 'Tilapia' }).waitFor();
-          if (target === 'Dashboard') await monitoring.getByText('Offline', { exact: true }).waitFor();
+          if (target === 'Users') {
+            await page.getByRole('table', { name: 'Farmer accounts' }).waitFor();
+            await page.getByText('Create farmer account', { exact: true }).click();
+            await page.getByLabel('Farmer name', { exact: true }).waitFor();
+          }
+          if (target === 'Fish Ranges') await page.getByRole('heading', { name: 'Tilapia' }).waitFor();
+          if (target === 'Dashboard') {
+            await monitoring.getByText('Offline', { exact: true }).waitFor();
+            const mobileLayout = await deviceLayout();
+            assert.equal(mobileLayout.factRows, 2);
+            assert.equal(mobileLayout.actionRows, 1);
+            assert.ok(mobileLayout.settingsTop > mobileLayout.actionsBottom);
+            const report = quality.getByRole('list', { name: 'Farmer water quality records' });
+            const row = report.getByRole('listitem').filter({ has: page.getByRole('heading', { name: other.fishpenName, exact: true }) });
+            await row.getByText('Critical', { exact: true }).waitFor();
+            await row.locator('time').waitFor();
+            assert.equal(await row.getByText('Manual (preliminary)').isVisible(), false);
+            await row.getByText('Assessment details').click();
+            await row.getByText('Manual (preliminary)').waitFor();
+            await row.getByText('Critical 1').waitFor();
+            assert.equal(await qualityTable.isVisible(), false);
+          }
           await save('mobile-' + slug);
         }
       }

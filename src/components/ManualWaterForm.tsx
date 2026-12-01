@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Activity, LoaderCircle } from "lucide-react";
 import type { FishSpecies, WaterParams } from "../types";
 import { isManualDecimalDraft, manualAnalysisParameters, manualWarnings, validateManual } from '../lib/manualValidation';
-import { showSuccessToast } from '../lib/actionAlerts';
+import { confirmAction, showSuccessToast } from '../lib/actionAlerts';
 
 const fields = {
   ph: { en: 'pH', tl: 'pH', unit: '' },
@@ -57,6 +57,21 @@ export function ManualWaterForm({ lang, onAnalyze, fish = [] }: { fish?: FishSpe
     setDraft({}); setFieldErrors({}); setNumericErrors({}); setError('');
     setSaved(false); setEdited(false); setReview(false); setConfirmed(false);
   };
+  const confirmClear = async (source: HTMLButtonElement) => {
+    if (submitting.current || alertOpen.current) return;
+    if (!Object.values(draft).some(Boolean)) { clearDraft(); return; }
+    const tl = lang === 'tl';
+    alertOpen.current = true;
+    try {
+      if (await confirmAction({
+        source,
+        title: tl ? 'Burahin ang mga hindi pa nai-save na sukat?' : 'Clear unsaved measurements?',
+        text: tl ? 'Maki-clear ang pH at temperatura sa form lang.' : 'This clears pH and temperature from the form only.',
+        label: tl ? 'I-clear ang mga sukat' : 'Clear measurements',
+        cancelLabel: tl ? 'Kanselahin' : 'Cancel'
+      })) clearDraft();
+    } finally { alertOpen.current = false; }
+  };
   return <form ref={form} noValidate className="card manual-water-form space-y-4 p-5" onSubmit={async event => {
     event.preventDefault();
     if (submitting.current || alertOpen.current || saved) return;
@@ -77,6 +92,25 @@ export function ManualWaterForm({ lang, onAnalyze, fish = [] }: { fish?: FishSpe
     if (!review) { setReview(true); setError(''); return; }
     if (warnings.length && !confirmed) return;
     const values = validation.values;
+    const tl = lang === 'tl';
+    const summary = manualAnalysisParameters.map(field => {
+      const value = values[field];
+      const display = value == null ? (tl ? 'Hindi nasukat' : 'Not measured') : `${value}${fields[field].unit ? ` ${fields[field].unit}` : ''}`;
+      return `${fields[field][lang]}: ${display}`;
+    });
+    alertOpen.current = true;
+    try {
+      if (!await confirmAction({
+        title: tl ? 'Sigurado ka bang i-save ang manual test?' : 'Are you sure you want to save this manual test?',
+        text: [...summary, '', tl ? 'Mase-save ito sa Session History.' : 'This test will be saved to Session History.'].join('\n'),
+        label: tl ? 'Suriin at i-save' : 'Analyze and save',
+        cancelLabel: tl ? 'Kanselahin' : 'Cancel',
+        source: submitButton.current ?? undefined
+      })) return;
+    } finally {
+      alertOpen.current = false;
+    }
+    if (!form.current) return;
     const key = manualAnalysisParameters.map(field => values[field] ?? '').join('|');
     if (pending.current?.key !== key) pending.current = { key, time: new Date(Math.floor(Date.now() / 1000) * 1000).toISOString() };
     submitting.current = true;
@@ -122,7 +156,7 @@ export function ManualWaterForm({ lang, onAnalyze, fish = [] }: { fish?: FishSpe
     {saved && <p role="status" className="text-sm text-teal-800">{lang === 'tl' ? 'Nai-save ang manual test sa Session History.' : 'Manual test saved to Session History.'}</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <div className="manual-form-actions">
-      {!saved && !review && <button type="button" className="soft-button" onClick={clearDraft} disabled={busy}>{lang === 'tl' ? 'I-clear' : 'Clear'}</button>}
+      {!saved && !review && <button type="button" className="soft-button" onClick={event => void confirmClear(event.currentTarget)} disabled={busy}>{lang === 'tl' ? 'I-clear' : 'Clear'}</button>}
       {saved ? <button key="new-test" type="button" className="primary-button" onClick={clearDraft}>{lang === 'tl' ? 'Magsimula ng bagong test' : 'Start another test'}</button> :
         <button key="review-test" type="submit" ref={submitButton} disabled={busy || (review && warnings.length > 0 && !confirmed)} className="primary-button disabled:opacity-60">{busy ? <LoaderCircle size={18} className="animate-spin" /> : <Activity size={18} />}{busy ? (lang === "tl" ? "Sinusuri…" : "Analyzing…") : review ? (lang === "tl" ? "Kumpirmahin at suriin" : "Confirm and analyze") : (lang === "tl" ? "Suriin ang mga inilagay" : "Review measurements")}</button>}
     </div>
