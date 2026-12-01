@@ -4,6 +4,7 @@ import { apiJson } from '../lib/api';
 import { farmerBrand } from '../lib/farmerBrand';
 import { AdminHeading, AdminLoad, AdminRefresh, useAdminResource } from './AdminControls';
 import { AdminDeviceSettings } from './AdminDeviceSecurity';
+import { AdminSmsDemo } from './AdminSmsDemo';
 import { AdminUsers } from './AdminPeople';
 import { MonitoringDevice, type HardwareInventory } from './SharedHardware';
 import { AdminFishRanges } from './AdminPreferences';
@@ -19,10 +20,11 @@ const menu = [
 ] as const;
 
 const passkeysPath = '/admin/passkeys';
+const smsDemoPath = '/admin/sms-demo';
 
-export type AdminSection = typeof menu[number]['path'] | typeof passkeysPath;
+export type AdminSection = typeof menu[number]['path'] | typeof passkeysPath | typeof smsDemoPath;
 export function isAdminSection(path: string): path is AdminSection {
-  return path === passkeysPath || menu.some(item => item.path === path);
+  return path === passkeysPath || path === smsDemoPath || menu.some(item => item.path === path);
 }
 export type AdminAccount = {
   id: number;
@@ -69,6 +71,7 @@ export function AdminWorkspace({ path, navigate }: { path: AdminSection; navigat
       {path === '/admin/dashboard' && <AdminOverview />}
       {path === '/admin/users' && <AdminUsers />}
       {path === '/admin/thresholds' && <AdminFishRanges />}
+      {path === smsDemoPath && <><AdminHeading title="Automatic SMS Demo" /><AdminSmsDemo /></>}
       {path === passkeysPath && <>
         <AdminHeading title="Passkeys" />
         <div className="admin-panel"><AdminDeviceSettings onTerminated={() => navigate('/admin/login')} /></div>

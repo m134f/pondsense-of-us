@@ -34,10 +34,11 @@ import { DecisionSupportService, type AlertResult } from "./services/DecisionSup
 import { planningRouter } from './routes/planning';
 import { archiveRecommendations, planningContext } from './services/PlanningService';
 import { sendDailySms } from './services/PlanningSms';
-import { accountSms, harvestReminderSms, smsConnectionTestMessage } from './services/SmsTemplates';
+import { accountSms, harvestReminderSms } from './services/SmsTemplates';
+import { adminSmsDemoRouter } from './routes/adminSmsDemo';
 import { fishpenSmsRouter } from './routes/fishpenSms';
 import { sensorSmsMeasurements } from './services/FishpenSms';
-import { drainIncidentSms, queueIncidentSms } from './services/IncidentSms';
+import { drainDemoIncidentSms, drainIncidentSms, queueDemoIncidentSms, queueIncidentSms } from './services/IncidentSms';
 import { legacySensorFixture, sharedHardwareRouter } from './routes/sharedHardware';
 
 const app = express();
@@ -113,10 +114,14 @@ app.use('/api', sharedHardwareRouter(pool, shared, validateTurbidityTelemetry, e
   void (async () => {
     if (!pool) return;
     if (Math.abs(Date.now() - Date.parse(String(body.sampledAt))) <= 30_000) {
-      await queueIncidentSms(pool, { owner, deviceId, fishpenId, assignmentId, sourceId: telemetryId, sourceKind: 'telemetry',
-        measurements: sensorSmsMeasurements({ temperature: snapshot.temperatureC, ph: snapshot.ph, turbidity: snapshot.ntu, dissolvedOxygen: snapshot.dissolvedOxygen }, body) })
-        .catch(() => console.error('Could not queue shared hardware SMS.'));
+      const input = { owner, deviceId, fishpenId, assignmentId, sourceId: telemetryId, sourceKind: 'telemetry' as const,
+        measurements: sensorSmsMeasurements({ temperature: snapshot.temperatureC, ph: snapshot.ph, turbidity: snapshot.ntu, dissolvedOxygen: snapshot.dissolvedOxygen }, body) };
+      await Promise.all([
+        queueIncidentSms(pool, input).catch(() => console.error('Could not queue shared hardware SMS.')),
+        queueDemoIncidentSms(pool, input).catch(() => console.error('Could not queue automatic demo SMS.'))
+      ]);
       void flushWaterSms();
+      void flushDemoSms();
     }
     await archiveRecommendations(pool, owner, 'sensor', telemetryId, 0, true);
   })().catch(() => console.error('Could not archive shared hardware recommendations.'));
@@ -130,12 +135,21 @@ app.use('/api', planningRouter(pool, shared));
 app.use('/api', fishpenSmsRouter(pool));
 
 let waterSmsBusy = false;
+let demoSmsBusy = false;
 async function flushWaterSms() {
   if (!pool || waterSmsBusy) return;
   waterSmsBusy = true;
   try { await drainIncidentSms(pool, undefined, undefined, shared); }
   catch { console.error('Water SMS queue temporarily unavailable.'); }
   finally { waterSmsBusy = false; }
+}
+
+async function flushDemoSms() {
+  if (!pool || !shared || demoSmsBusy) return;
+  demoSmsBusy = true;
+  try { await drainDemoIncidentSms(pool); }
+  catch { console.error('Automatic demo SMS queue temporarily unavailable.'); }
+  finally { demoSmsBusy = false; }
 }
 
 app.get("/api/health", async (_req, res) => {
@@ -1054,24 +1068,8 @@ app.post(["/api/sensor/readings", "/api/v1/sensors/data"], async (req, res) => {
 });
 
 app.post("/api/sms/test", (_req, res) => res.status(410).json({ message: "SMS diagnostics are available only to administrators." }));
-app.post("/api/admin/sms/test", requireAdmin, async (req: AuthRequest, res) => {
-  if (!pool || !req.auth) return res.status(503).json({ message: "SMS diagnostics unavailable." });
-  const { phone } = req.body ?? {};
-  if (typeof phone !== 'string' || !/^(\+?639|09)\d{9}$/.test(phone.trim())) {
-    return res.status(400).json({ message: "Use a Philippine phone number like +639XXXXXXXXX or 09XXXXXXXXX." });
-  }
-  if (!await allowAttempt(pool, 'sms-test:admin', String(req.auth.sub), 2)) {
-    return res.status(429).set('Retry-After', '300').json({ message: "Too many SMS tests. Wait five minutes." });
-  }
-
-  const result = await sendSms(
-    phone.trim(),
-    smsConnectionTestMessage,
-    { singleAttempt: true }
-  );
-  const status = result.ok ? 200 : result.configured ? 502 : 503;
-  res.status(status).json(result);
-});
+app.post('/api/admin/sms/test', requireAdmin, (_req, res) => res.status(410).json({ message: 'Manual test sends are disabled. Use the automatic SMS demo.' }));
+app.use('/api', adminSmsDemoRouter(pool, shared));
 
 app.post("/api/admin/login", async (req, res) => {
   if (!isTrustedJsonRequest(req)) return res.status(403).json({ message: 'Untrusted request origin.' });
@@ -1357,3 +1355,4 @@ if (process.env.NODE_ENV === 'test' && process.env.PONDSENSE_LOCAL_BENCH === '1'
 else app.listen(port, onListening);
 setInterval(() => void sendDueHarvestReminders().catch((error) => console.error("Harvest reminder check failed:", error)), 60 * 60 * 1000);
 setInterval(() => void flushWaterSms(), 5000).unref();
+setInterval(() => void flushDemoSms(), 5000).unref();

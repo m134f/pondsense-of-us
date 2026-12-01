@@ -8,9 +8,10 @@ import mysql, { type ResultSetHeader, type RowDataPacket } from 'mysql2/promise'
 import { createAuthSession } from './auth';
 import { migrateFishpenSms } from './migrations/fishpenSms';
 import { migrateOwnerFishpen } from './migrations/ownerFishpen';
+import { migrateSmsDemo } from './migrations/smsDemo';
 import { sharedHardwareRouter } from './routes/sharedHardware';
 import { sensorSmsMeasurements } from './services/FishpenSms';
-import { drainIncidentSms, queueIncidentSms } from './services/IncidentSms';
+import { drainDemoIncidentSms, drainIncidentSms, queueDemoIncidentSms, queueIncidentSms } from './services/IncidentSms';
 import { assignedFishpen } from './services/OwnerFishpen';
 
 test('Monitoring Device transfers atomically and keeps readings and SMS incidents with their original fishpen',
@@ -50,7 +51,10 @@ test('Monitoring Device transfers atomically and keeps readings and SMS incident
         recorded_at DATETIME NOT NULL, UNIQUE KEY one_upload (device_id, client_reading_id));
       ALTER TABLE sms_critical_state ADD COLUMN assignment_id CHAR(36) NULL;
       ALTER TABLE sms_critical_notifications ADD COLUMN assignment_id CHAR(36) NULL;`);
+    await migrateSmsDemo(db);
     for (const [name, value] of Object.entries({ IPROG_SMS_API_TOKEN: '', PONDSENSE_PAUSE_HARDWARE_UPLOADS: '',
+      IPROG_SMS_DEMO_ENABLED: 'false', IPROG_SMS_DEMO_DEVICE_ID: '', IPROG_SMS_DEMO_FISHPEN_ID: '', IPROG_SMS_DEMO_PHONE: '',
+      IPROG_SMS_DEMO_FROM_UTC: '', IPROG_SMS_DEMO_UNTIL_UTC: '',
       WATER_SMS_THRESHOLDS_REVIEWED: 'true', WATER_SMS_RULES_REFERENCE: 'Test fixture only, not a threshold approval' })) {
       const before = process.env[name];
       process.env[name] = value;
@@ -69,9 +73,10 @@ test('Monitoring Device transfers atomically and keeps readings and SMS incident
     const app = express().use(express.json()).use('/api', sharedHardwareRouter(db, true, body => ({
       error: null, values: { rawValue: 1100, voltage: 1.628, ntu: null, temperatureC: 28, ph: Number(body.ph) }
     }), event => {
-      queue.push(queueIncidentSms(db, { owner: event.owner, deviceId: event.deviceId, fishpenId: event.fishpenId,
-        assignmentId: event.assignmentId, sourceId: event.telemetryId, sourceKind: 'telemetry',
-        measurements: sensorSmsMeasurements(event.snapshot, event.body) }));
+      const input = { owner: event.owner, deviceId: event.deviceId, fishpenId: event.fishpenId,
+        assignmentId: event.assignmentId, sourceId: event.telemetryId, sourceKind: 'telemetry' as const,
+        measurements: sensorSmsMeasurements(event.snapshot, event.body) };
+      queue.push(queueIncidentSms(db, input), queueDemoIncidentSms(db, input));
     }));
     const server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -169,6 +174,65 @@ test('Monitoring Device transfers atomically and keeps readings and SMS incident
     assert.deepEqual(mockDelivery, [b.phone]);
     const [onlineAgain] = (await adminReq('')).data.hardware;
     assert.equal(onlineAgain.status, 'Online'); assert.ok(onlineAgain.lastUpload);
+
+    const demoPhone = '639177777777';
+    const demoMock: { phone: string; message: string }[] = [];
+    let credits = 2;
+    const provider = {
+      credits: async (token: string) => { assert.equal(token, 'mock-demo-token'); return credits; },
+      send: async (_token: string, phone: string, message: string) => {
+        demoMock.push({ phone, message });
+        return 'accepted' as const;
+      }
+    };
+    const liveRows = () => db.query<RowDataPacket[]>('SELECT id, status, recipient_phone FROM sms_critical_notifications ORDER BY id').then(([rows]) => rows);
+    const demoRows = () => db.query<RowDataPacket[]>('SELECT status, critical_keys, recipient_phone, provider_response FROM sms_demo_notifications ORDER BY id').then(([rows]) => rows);
+    const liveBeforeDemo = await liveRows();
+    const startDemo = () => {
+      process.env.IPROG_SMS_DEMO_FROM_UTC = new Date().toISOString();
+      process.env.IPROG_SMS_DEMO_UNTIL_UTC = new Date(Date.now() + 60_000).toISOString();
+    };
+    Object.assign(process.env, {
+      WATER_SMS_THRESHOLDS_REVIEWED: 'false', IPROG_SMS_API_TOKEN: 'mock-demo-token', IPROG_SMS_DEMO_ENABLED: 'true',
+      IPROG_SMS_DEMO_DEVICE_ID: String(online.credentialDeviceId), IPROG_SMS_DEMO_FISHPEN_ID: String(a.fishpenId), IPROG_SMS_DEMO_PHONE: demoPhone
+    });
+    startDemo();
+    assert.equal((await upload(uploadBody(secondId, 'outside-demo-scope'))).status, 201);
+    assert.equal((await demoRows()).length, 0);
+    process.env.IPROG_SMS_DEMO_FISHPEN_ID = String(b.fishpenId);
+    assert.equal((await upload({ ...uploadBody(secondId, 'unverified'), dissolvedOxygen: 6, verifiedParameters: ['dissolvedOxygen'] })).status, 201);
+    const demoFirst = uploadBody(secondId, 'demo-first');
+    assert.equal((await upload(demoFirst)).status, 201);
+    await upload(demoFirst);
+    await drainDemoIncidentSms(db, provider);
+    assert.equal((await demoRows()).length, 0);
+    assert.equal(demoMock.length, 0);
+    await delay(15);
+    assert.equal((await upload(uploadBody(secondId, 'demo-second'))).status, 201);
+    await drainDemoIncidentSms(db, provider);
+    assert.equal(demoMock.length, 1);
+    assert.equal(demoMock[0].phone, demoPhone);
+    assert.match(demoMock[0].message, /^TEST ALERT - .*\n[^\n]*\npH: 5\.8; DO: 2\.4 mg\/L\n/);
+    const [notice] = await demoRows();
+    assert.deepEqual([notice.status, notice.critical_keys, notice.recipient_phone], ['accepted', 'ph,dissolvedOxygen', demoPhone]);
+    await upload(uploadBody(secondId, 'demo-still-critical'));
+    await drainDemoIncidentSms(db, provider);
+    assert.equal(demoMock.length, 1);
+
+    credits = 0;
+    await delay(15);
+    startDemo();
+    await upload(uploadBody(secondId, 'no-credit-first'));
+    await delay(15);
+    await upload(uploadBody(secondId, 'no-credit-second'));
+    await drainDemoIncidentSms(db, provider);
+    assert.equal(demoMock.length, 1);
+    assert.match((await demoRows())[1].provider_response, /Insufficient/);
+    process.env.IPROG_SMS_DEMO_UNTIL_UTC = new Date().toISOString();
+    await upload(uploadBody(secondId, 'expired-demo'));
+    await drainDemoIncidentSms(db, provider);
+    assert.equal((await demoRows()).length, 2);
+    assert.deepEqual(await liveRows(), liveBeforeDemo);
 
     const replaced = await adminReq(`/${hardwareId}/key`, {});
     assert.equal(replaced.status, 200);

@@ -14,6 +14,7 @@
     "import:schema": "tsx server/import-schema.ts",
     "db:prepare:local": "tsx server/prepare-local-database.ts",
     "db:migrate:harvest-stocking": "tsx server/migrate-harvest-stocking.ts",
+    "db:migrate:sms-demo": "tsx server/migrate-sms-demo.ts",
     "db:hardware:local": "tsx server/prepare-shared-hardware.ts"
   },
   "dependencies": {
