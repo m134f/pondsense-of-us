@@ -25,6 +25,16 @@ test('a full match ranks above a one-of-two match', () => {
   assert.doesNotMatch(html, /Tied for top match/);
 });
 
+test('expanded range details render a dash in English and Filipino', () => {
+  const values = { ph: 8, temperature: 30 };
+  for (const [lang, label] of [['en', 'Within range'], ['tl', 'Pasok sa saklaw']] as const) {
+    const html = renderToStaticMarkup(<ManualFishComparison lang={lang} fish={fishDatabase} values={values} />);
+    assert.ok(html.includes(`${label} (7\u20138.5)`));
+    assert.ok(html.includes(`${label} (26\u201332 \u00b0C)`));
+    assert.ok(!html.includes('\\u2013'));
+  }
+});
+
 test('a confirmed Critical manual reading suppresses the stocking comparison', () => {
   const html = renderToStaticMarkup(<ManualFishComparison lang="en" fish={fishDatabase} values={{ ph: 5, temperature: 28 }} />);
   assert.match(html, /No stocking recommendation.*A manual reading is Critical/);

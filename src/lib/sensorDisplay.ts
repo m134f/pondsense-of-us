@@ -10,14 +10,25 @@ export function sensorTurbidityValue(telemetry: { turbidityNtu: number | null; t
 }
 
 type SensorTimes = { recordedAt: string; sampledAt?: string | null; receivedAt?: string };
+const SENSOR_LIVE_MS = 15_000;
 
-export function sensorConnectionState(telemetry: SensorTimes | null, now: number) {
-  if (!telemetry) return 'offline';
+function oldestSensorTime(telemetry: SensorTimes | null) {
+  if (!telemetry) return null;
   const sampledAt = Date.parse(telemetry.sampledAt === undefined ? telemetry.recordedAt : telemetry.sampledAt ?? '');
   const receivedAt = Date.parse(telemetry.receivedAt ?? telemetry.recordedAt);
-  if (!Number.isFinite(sampledAt) || !Number.isFinite(receivedAt)) return 'offline';
-  const age = Math.max(0, now - Math.min(sampledAt, receivedAt));
-  return age < 15_000 ? 'live' : age < 60_000 ? 'stale' : 'offline';
+  return Number.isFinite(sampledAt) && Number.isFinite(receivedAt) ? Math.min(sampledAt, receivedAt) : null;
+}
+
+export function sensorFreshUntil(telemetry: SensorTimes | null) {
+  const time = oldestSensorTime(telemetry);
+  return time === null ? null : time + SENSOR_LIVE_MS;
+}
+
+export function sensorConnectionState(telemetry: SensorTimes | null, now: number) {
+  const time = oldestSensorTime(telemetry);
+  if (time === null) return 'offline';
+  const age = now - time;
+  return age < SENSOR_LIVE_MS ? 'live' : age < 60_000 ? 'stale' : 'offline';
 }
 
 export function compareSensorSamples(a: SensorTimes & { id: number }, b: SensorTimes & { id: number }) {

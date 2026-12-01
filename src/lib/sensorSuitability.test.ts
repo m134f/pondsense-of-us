@@ -36,3 +36,17 @@ test('critical measured DO blocks ranking; out-of-domain and provisional values 
   assert.deepEqual(analyzeSensorSuitability([tilapia], values, pending).critical, []);
   assert.deepEqual(analyzeSensorSuitability([tilapia], values, { ...pending, approval: 'approved' }).critical, []);
 });
+
+test('highest match uses the existing distance tie-break, not percentage alone', () => {
+  const values = monitoringValues({ ...readings, ph: 8.75, temperatureC: 34 });
+  const narrower = { ...tilapia, ranges: { ...tilapia.ranges, temperature: [25, 30] as [number, number] } };
+  const result = analyzeSensorSuitability([narrower, bangus], values, null);
+  assert.deepEqual(result.matches.map(row => [row.fish.id, row.rank, row.percentage]), [['bangus', 1, 33], ['tilapia', 2, 33]]);
+});
+
+test('no valid scored measurements cannot produce a fish result', () => {
+  const values = monitoringValues({ ph: 15, temperatureC: 70, dissolvedOxygen: null, turbidityNtu: 40 });
+  const result = analyzeSensorSuitability(fishDatabase, values, null);
+  assert.equal(result.measured, 0);
+  assert.deepEqual(result.matches, []);
+});

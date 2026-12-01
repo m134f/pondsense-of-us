@@ -148,9 +148,10 @@ async function main() {
     await noOverflow();
     await button('English').click();
     await button('Monitoring').click();
-    await page.getByText('No live sensor recommendation is available.').waitFor();
+    await page.getByRole('heading', { name: 'Recommendations', exact: true }).waitFor();
     await page.getByRole('article', { name: 'Dissolved Oxygen', exact: true }).waitFor();
     await page.getByRole('article', { name: 'Turbidity', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: /^(Open )?Manual test$/i }).count(), 0);
     assert.equal(await page.getByRole('heading', { name: /^Preliminary Assessment/ }).count(), 0);
     assert.equal(posts.length, 3);
     await page.reload();

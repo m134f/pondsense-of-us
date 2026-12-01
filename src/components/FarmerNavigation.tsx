@@ -1,5 +1,5 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
-import { BarChart3, CalendarDays, Clock3, History, House, LogOut, Menu, Radio, UserRound, X } from 'lucide-react';
+import { BarChart3, CalendarDays, Clock3, Fish, History, House, LogOut, Menu, Radio, UserRound, X } from 'lucide-react';
 import { farmerBrand } from '../lib/farmerBrand';
 
 type Props = {
@@ -36,6 +36,7 @@ export function FarmerNavigation({ path, lang, name, fishpen, clockText, navigat
 
   const links = [
     { href: '/dashboard', label: tl ? 'Tahanan' : 'Home', Icon: House },
+    { href: '/fish-suitability', label: tl ? 'Tugma ng Isda' : 'Fish Suitability', Icon: Fish },
     { href: '/analysis', label: tl ? 'Pagsusuri' : 'Analysis', Icon: BarChart3 },
     { href: '/history', label: tl ? 'Kasaysayan' : 'Session History', Icon: History },
     { href: '/harvest', label: tl ? 'Pag-aani' : 'Harvest', Icon: CalendarDays },
@@ -75,7 +76,7 @@ export function FarmerNavigation({ path, lang, name, fishpen, clockText, navigat
         {brand}
       </div>
       <span className="farmer-topbar-pen"><Radio size={16} aria-hidden="true" /><span>{fishpen}</span></span>
-      <div className="farmer-topbar-account"><span className="farmer-topbar-clock"><Clock3 size={16} aria-hidden="true" />{clockText}</span><FarmerLanguage lang={lang} setLang={setLang} /><a href="/profile" onClick={e => follow(e, '/profile')} aria-label={`${links[4].label}: ${name}`}><UserRound size={17} aria-hidden="true" /><span>{name}</span></a></div>
+      <div className="farmer-topbar-account"><span className="farmer-topbar-clock"><Clock3 size={16} aria-hidden="true" />{clockText}</span><FarmerLanguage lang={lang} setLang={setLang} /><a href="/profile" onClick={e => follow(e, '/profile')} aria-label={`${farmerAccountLabel(lang)}: ${name}`}><UserRound size={17} aria-hidden="true" /><span>{name}</span></a></div>
     </header>
     <dialog id="farmer-drawer" className="farmer-drawer" ref={drawer} aria-label={menuLabel} onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
       <div className="farmer-drawer-content">

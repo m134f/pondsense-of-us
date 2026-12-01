@@ -1,18 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { monitoringAssessment, partitionMonitoringRecommendations } from './monitoringRecommendations';
-import type { Recommendation } from './recommendations';
+import { liveSensorRecommendations, monitoringAssessment } from './monitoringRecommendations';
 
 const sample = '2026-11-22T08:00:00Z';
-const sensor: Recommendation = { parameter: 'ph', value: 7, source: 'sensor', recordedAt: sample, state: 'safe', priority: 'NORMAL', range: [6.5, 8.5], rule: 'fixture' };
 const now = Date.parse(sample) + 5_000;
 const snapshot = { sampledAt: sample, recordedAt: sample, receivedAt: sample, ph: 5, temperatureC: 35, turbidityNtu: 210 };
 
-test('manual and previous sensor records remain separate and retired parameters are hidden', () => {
-  const manual = { ...sensor, source: 'manual' as const, parameter: 'temperature' as const };
-  const previous = { ...sensor, recordedAt: '2026-11-22T07:59:59Z' };
-  const historicalAmmonia = { ...manual, parameter: 'ammonia' as const };
-  assert.deepEqual(partitionMonitoringRecommendations([manual, previous, sensor, historicalAmmonia], sample), { manual: [manual], other: [previous] });
+test('live recommendations show only valid assessed parameters and stay empty without them', () => {
+  assert.deepEqual(liveSensorRecommendations(snapshot, now).map(({ parameter }) => parameter), ['ph', 'temperature']);
+  assert.deepEqual(liveSensorRecommendations({ ...snapshot, ph: 15, temperatureC: null }, now), []);
+  assert.deepEqual(liveSensorRecommendations(snapshot, Date.parse(sample) + 15_000), []);
+  assert.deepEqual(liveSensorRecommendations(null, now), []);
 });
 
 test('pH and temperature retain alert ordering while turbidity is pending', () => {

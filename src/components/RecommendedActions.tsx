@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Check, History } from 'lucide-react';
 import { apiJson } from '../lib/api';
-import { monitoringAssessment, partitionMonitoringRecommendations, type MonitoringSnapshot } from '../lib/monitoringRecommendations';
+import { liveSensorRecommendations, type MonitoringSnapshot } from '../lib/monitoringRecommendations';
 import { isWaterParameter, parameters, parameterLabels, units, recommendationCopy, lowOxygenGuidance, lldaAdvisoryUrl, type Recommendation } from '../lib/recommendations';
-import { turbidityOutput } from '../lib/turbidityOutput';
 import { SensorActionCard, sensorActionName } from './SensorActionCard';
 
 export type WaterContext = { recommendations: Recommendation[]; status: string; reference: string; fishpenName: string | null; deviceAssigned: boolean };
@@ -35,25 +34,12 @@ export function RecommendationDetails({ item, reference, lang }: { item: Recomme
     </details>
   </article>;
 }
-export function RecommendedActions({ lang, refreshKey, snapshot, now }: { lang: 'en' | 'tl'; refreshKey?: string; snapshot: MonitoringSnapshot | null; now: number }) {
-  const [context, setContext] = useState<WaterContext | null>(null);
-  const [error, setError] = useState('');
+export function RecommendedActions({ lang, snapshot, now }: { lang: 'en' | 'tl'; snapshot: MonitoringSnapshot | null; now: number }) {
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [historyError, setHistoryError] = useState('');
   const [open, setOpen] = useState(false);
   const [filters, setFilters] = useState({ date: '', parameter: '', severity: '', fishpen: '' });
   const [busy, setBusy] = useState<number | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = async () => {
-      const result = await apiJson<WaterContext>('/api/recommendations');
-      if (cancelled) return;
-      if (result.data) { setContext(result.data); setError(''); }
-      else { setContext(null); setError(result.status === 401 ? '' : result.error || ''); }
-    };
-    void refresh(); const timer = setInterval(refresh, 10000);
-    return () => { cancelled = true; clearInterval(timer); };
-  }, [refreshKey]);
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -63,30 +49,20 @@ export function RecommendedActions({ lang, refreshKey, snapshot, now }: { lang: 
     return () => { cancelled = true; };
   }, [open, filters]);
   const tl = lang === 'tl';
-  const assessed = monitoringAssessment(snapshot, now);
+  const title = tl ? 'Mga Rekomendasyon' : 'Recommendations';
+  const assessed = liveSensorRecommendations(snapshot, now);
   const alerts = assessed.filter(item => item.state === 'critical' || item.state === 'warning');
   const normal = assessed.filter(item => item.state === 'safe');
-  const unavailable = assessed.filter(item => !['safe', 'warning', 'critical'].includes(item.state));
-  const { manual, other } = partitionMonitoringRecommendations(context?.recommendations ?? [], assessed.length ? snapshot?.sampledAt ?? null : null);
-  const list = (items: Recommendation[]) => <div className="space-y-2">{items.map(item => <RecommendationDetails key={item.parameter} item={item} reference={context?.reference ?? ''} lang={lang} />)}</div>;
-  return <section className="card p-4 sm:p-5">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold">{tl ? 'Mga Hakbang mula sa Sensor' : 'Sensor Recommendations'}</h2><button className="soft-button flex items-center gap-2" onClick={() => setOpen(!open)} aria-expanded={open}><History size={16}/>{tl ? 'Kasaysayan ng payo' : 'Recommendation history'}</button></div>
-    {error && <p role="status" className="mt-3 text-sm text-red-700">{lang === 'tl' ? 'Hindi makuha ang mga tala. Subukang muli.' : error}</p>}
-    <div className="mt-3 space-y-3">
-      {(alerts.length > 0 || normal.length > 0) ? <p className="text-sm text-slate-600">{tl ? 'Batay lamang sa kasalukuyang sukat ng sensor. Mano-manong ginagawa ng operator ang mga hakbang.' : 'Based only on the current sensor snapshot. All actions are carried out by the operator.'}</p> : <p className="text-sm text-slate-600">{tl ? 'Walang live na rekomendasyon mula sa sensor.' : 'No live sensor recommendation is available.'}</p>}
+  return <section className="card p-4 sm:p-5" aria-labelledby="farmer-recommendations-heading">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 id="farmer-recommendations-heading" className="text-lg font-bold">{title}</h2><button className="soft-button flex items-center gap-2" onClick={() => setOpen(!open)} aria-expanded={open}><History size={16}/>{tl ? 'Kasaysayan ng payo' : 'Recommendation history'}</button></div>
+    {assessed.length > 0 && <div className="mt-3 space-y-3">
+      <p className="text-sm text-slate-600">{tl ? 'Batay lamang sa kasalukuyang sukat ng sensor. Mano-manong ginagawa ng operator ang mga hakbang.' : 'Based only on the current sensor snapshot. All actions are carried out by the operator.'}</p>
       {alerts.map(item => <SensorActionCard key={item.parameter} item={item} lang={lang} />)}
       {normal.length > 0 && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
         <h3 className="font-semibold">{tl ? 'Mga sukat na pasok sa saklaw ng gabay' : 'Readings within the guidance range'}</h3>
         <p>{normal.map(item => sensorActionName(item.parameter, lang)).join(', ')}. {tl ? 'Ipagpatuloy ang regular na pagmamasid at pagsusukat. Hindi nito kinukumpirma ang kabuuang kaligtasan ng tubig.' : 'Continue routine checks. This does not confirm overall water safety.'}</p>
       </div>}
-      {unavailable.length > 0 && <ul className="text-sm text-slate-600">
-        {unavailable.map(item => <li key={item.parameter}>{sensorActionName(item.parameter, lang)}: {item.parameter === 'turbidity' && (item.value === null || snapshot?.turbidityEstimated)
-          ? turbidityOutput(snapshot?.turbidityNtu, snapshot?.voltage, snapshot?.rawValue, snapshot?.turbidityEstimated)
-          : item.rule === 'invalid-physical-value-v1' ? (tl ? 'Hindi wastong sukat' : 'Invalid reading') : recommendationCopy(item, tl).label}</li>)}
-      </ul>}
-      {other.length > 0 && <details className="refine-disclosure"><summary>{tl ? 'Ibang kalagayan ng sensor (hindi live)' : 'Other sensor conditions (not live)'}</summary>{list(other)}</details>}
-      {manual.length > 0 && <details className="refine-disclosure"><summary>{tl ? 'Nakaraang manu-manong pagsusuri' : 'Previous manual assessment'}</summary><p className="mb-3 text-sm text-slate-600">{tl ? 'Batay sa naitalang manu-manong sukat, hindi sa live na sensor.' : 'Based on a saved manual test, not the live sensor.'}</p>{list(manual)}</details>}
-    </div>
+    </div>}
     {open && <div className="mt-5 border-t pt-4"><h3 className="font-bold">{lang === 'tl' ? 'Huling 100 rekomendasyon' : 'Latest 100 recommendations'}</h3>
       <p className="mt-2 text-sm text-slate-600">{lang === 'tl' ? 'Bawat tala ay batay sa isang naisumiteng sukat. Hindi nito pinagsasama ang ibang sukat sa kasalukuyang pagsusuri.' : 'Each entry reflects one submitted reading, not the combined measurements in the current assessment.'}</p>
       <div className="my-3 grid gap-2 sm:grid-cols-2">

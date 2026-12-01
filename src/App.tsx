@@ -2,7 +2,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef
 import { confirmAction, showErrorToast, showSuccessToast, showWarningToast } from './lib/actionAlerts';
 import { historyRecordDay, historyTimestamp, manilaDay, resolveHistoryRange, type HistoryPeriod } from './lib/historyDates';
 import { upsertRecentHistoryRecord } from './lib/historyRecords';
-import { sensorTurbidityValue, sensorConnectionState } from './lib/sensorDisplay';
+import { compareSensorSamples, sensorTurbidityValue, sensorConnectionState, sensorFreshUntil } from './lib/sensorDisplay';
 import { approximateTurbidityNote, sensorTurbidityDisplay, sensorTurbidityText, turbidityOutput } from './lib/turbidityOutput';
 import { proposedTurbidityRule, turbidityStatusLabel, type TurbidityAlertRule } from './lib/turbidityAlert';
 import { SessionLoading } from './components/SessionLoading';
@@ -16,6 +16,7 @@ import { HarvestWorkspace, type SavedHarvest } from './components/HarvestWorkspa
 import { farmerAccountLabel, FarmerNavigation } from './components/FarmerNavigation';
 import {
   Activity,
+  ArrowLeft,
   AlertTriangle,
   BarChart3,
   Check,
@@ -24,8 +25,10 @@ import {
   Eye,
   Fish,
   History,
+  Info,
   CalendarDays,
   Radio,
+  RefreshCw,
   Thermometer,
   Plus,
   User,
@@ -1019,8 +1022,8 @@ export default function App() {
   if (currentUser?.mustChangePassword) return <><OwnerPasswordChange lang={lang} onDone={() => window.location.assign('/dashboard')} onLogout={logout} />{sms === logoutError && <p role="alert" className="p-4 text-center">{logoutError}</p>}</>;
   if (currentUser && !currentUser.fishpenAssignment) return <main className="mx-auto max-w-lg space-y-4 p-6"><h1 className="text-xl font-bold">Fishpen assignment needed</h1><p>No fishpen is assigned to your account. Contact your administrator. / Ipa-assign muna sa administrator ang iyong fishpen.</p><button className="soft-button" onClick={() => window.location.reload()}>Check again</button><button className="soft-button" onClick={logout}>Logout</button>{sms === logoutError && <p role="alert">{logoutError}</p>}</main>;
 
-  if (!currentUser) return <OwnerLogin navigate={navigate} onLogin={(user) => { setCurrentUser(user); storage.saveCurrentUser(user); setSms(""); navigate('/dashboard'); }} />;
-  const farmerPath = ["/analysis", "/history", "/harvest", "/profile", "/profile/device-sms"].includes(path) ? path : "/dashboard";
+  if (!currentUser) return <OwnerLogin navigate={navigate} onLogin={(user) => { setCurrentUser(user); storage.saveCurrentUser(user); setSms(""); navigate(path === '/fish-suitability' ? path : '/dashboard'); }} />;
+  const farmerPath = ["/analysis", "/fish-suitability", "/history", "/harvest", "/profile", "/profile/device-sms"].includes(path) ? path : "/dashboard";
 
   return (
     <div className="farmer-shell min-h-screen bg-slate-100">
@@ -1045,7 +1048,7 @@ export default function App() {
       />
 
       <div className="farmer-workspace">
-      {(farmerPath === "/dashboard" || farmerPath === "/analysis") && (
+      {(farmerPath === "/dashboard" || farmerPath === "/analysis" || farmerPath === "/fish-suitability") && (
         <AnalysisPage
           key={currentUser?.id || 'guest'}
           ownerId={currentUser?.id}
@@ -1074,6 +1077,8 @@ export default function App() {
           onSelectFish={setSelectedFishId}
           text={text}
           showManual={farmerPath === '/analysis'}
+          showFishResults={farmerPath === '/fish-suitability'}
+          onBackToHome={() => navigate('/dashboard')}
           onModeChange={manual => navigate(manual ? '/analysis' : '/dashboard')}
         />
       )}
@@ -1153,10 +1158,14 @@ function AnalysisPage({
   currentStatus,
   hasAnalyzed,
   onSelectFish,
-  text
+  text,
+  showFishResults,
+  onBackToHome
 }: {
   onManualSaved: (record: SessionRecord) => void;
   showManual: boolean;
+  showFishResults: boolean;
+  onBackToHome: () => void;
   onModeChange: (manual: boolean) => void;
   ownerId?: string;
   lang: Lang;
@@ -1179,7 +1188,13 @@ function AnalysisPage({
 }) {
   const [showParameterDetails, setShowParameterDetails] = useState(false);
   const [showAllActions, setShowAllActions] = useState(false);
-  const sensorFresh = sensorState === 'ready' && sensorConnectionState(sensorTelemetry, now) === "live";
+  const mainHeading = useRef<HTMLHeadingElement>(null);
+  const wasShowingFish = useRef(showFishResults);
+  useEffect(() => {
+    if (wasShowingFish.current && !showFishResults) mainHeading.current?.focus({ preventScroll: true });
+    wasShowingFish.current = showFishResults;
+  }, [showFishResults]);
+  const sensorFresh = hardwareAssigned !== false && sensorState === 'ready' && sensorConnectionState(sensorTelemetry, now) === 'live';
   const [manualResult, setManualResult] = useState<{ id: string; values: Partial<WaterParams> } | null>(null);
   const partialManual = manualResult?.values ?? null;
   const showManualResults = hasAnalyzed && scores.length > 0 && showManual && !partialManual;
@@ -1193,19 +1208,23 @@ function AnalysisPage({
     setManualResult({ id: session.id, values: manualAnalysisReadings(session) });
   };
 
+  if (showFishResults) return <main className="farmer-analysis monitoring-mode mx-auto grid max-w-[1500px] grid-cols-1 gap-5 px-4 pb-8 sm:px-6">
+    <FishSuitabilityPage key={ownerId}
+      telemetry={sensorTelemetry} live={sensorFresh} fish={fishDb} rule={proposedTurbidityRule} lang={lang} onBackToHome={onBackToHome} />
+  </main>;
+
   return (
     <main className={`farmer-analysis ${showManual ? "manual-mode" : "monitoring-mode"} mx-auto grid max-w-[1500px] grid-cols-1 gap-5 px-4 pb-8 sm:px-6`}>
       <div className="analysis-heading flex flex-wrap items-center justify-between gap-4 py-4">
-        <div><h1>{showManual ? (lang === 'tl' ? 'Pagsusuri' : 'Analysis') : (lang === 'tl' ? 'Pagsubaybay sa Kalidad ng Tubig' : 'Water Quality Monitoring')}</h1>{showManual && <p className="mt-1 text-slate-600">{lang === 'tl' ? 'Manu-manong pagsusuri at paghahambing ng isda.' : 'Manual water testing and fish suitability comparison.'}</p>}</div>
-        <div role="group" className={showManual ? 'manual-mode-switch' : 'flex rounded-lg border border-slate-300 bg-white p-1'} aria-label={lang === 'tl' ? 'Uri ng pagsusuri' : 'Analysis mode'}>
-          {[false, true].map(manual => <button key={String(manual)} aria-pressed={showManual === manual} onClick={() => { if (showManual !== manual) onModeChange(manual); }} className={`min-h-11 rounded-md px-3 text-sm font-semibold ${showManual === manual ? "bg-teal-700 text-white" : "text-slate-600"}`}>{showManual && (manual ? <Activity size={16} aria-hidden="true" /> : <Radio size={16} aria-hidden="true" />)}{manual ? (lang === 'tl' ? 'Manu-mano' : 'Manual test') : (lang === 'tl' ? 'Mga sensor' : 'Monitoring')}</button>)}
-        </div>
+        <div><h1 ref={mainHeading} tabIndex={-1}>{showManual ? (lang === 'tl' ? 'Pagsusuri' : 'Analysis') : (lang === 'tl' ? 'Pagsubaybay sa Kalidad ng Tubig' : 'Water Quality Monitoring')}</h1>{showManual && <p className="mt-1 text-slate-600">{lang === 'tl' ? 'Manu-manong pagsusuri at paghahambing ng isda.' : 'Manual water testing and fish suitability comparison.'}</p>}</div>
+        {showManual && <div role="group" className="manual-mode-switch" aria-label={lang === 'tl' ? 'Uri ng pagsusuri' : 'Analysis mode'}>
+          <button type="button" aria-pressed={false} onClick={() => onModeChange(false)} className="min-h-11 rounded-md px-3 text-sm font-semibold text-slate-600"><Radio size={16} aria-hidden="true" />{lang === 'tl' ? 'Mga sensor' : 'Monitoring'}</button>
+          <button type="button" aria-pressed={true} className="min-h-11 rounded-md bg-teal-700 px-3 text-sm font-semibold text-white"><Activity size={16} aria-hidden="true" />{lang === 'tl' ? 'Manu-mano' : 'Manual test'}</button>
+        </div>}
       </div>
       {!showManual && <>
-        <LiveMonitoringOverview telemetry={sensorTelemetry} requestState={sensorState} hardwareAssigned={hardwareAssigned} lang={lang} now={now} onManual={() => onModeChange(true)} />
+        <LiveMonitoringOverview telemetry={sensorTelemetry} live={sensorFresh} requestState={sensorState} hardwareAssigned={hardwareAssigned} lang={lang} now={now} />
         <WaterQualityTrends key={ownerId} now={now} lang={lang} />
-        <SensorFishComparison key={`${ownerId}:${sensorTelemetry?.assignmentId ?? sensorTelemetry?.deviceId ?? 'none'}`}
-          telemetry={sensorTelemetry} live={sensorFresh} fish={fishDb} rule={proposedTurbidityRule} lang={lang} />
       </>}
       {showManual && <aside className="analysis-inputs space-y-4">
         <ManualWaterForm lang={lang} fish={fishDb} onAnalyze={submitManual} />
@@ -1213,7 +1232,7 @@ function AnalysisPage({
       </aside>}
 
       <section className="analysis-results min-w-0 space-y-5">
-        {ownerId && !showManual && <div id="farmer-recommended-actions"><RecommendedActions lang={lang} snapshot={sensorFresh ? sensorTelemetry : null} now={now} refreshKey={`${sensorTelemetry?.id || 0}:${sessions[0]?.id || ""}`} /></div>}
+        {ownerId && !showManual && <div id="farmer-recommended-actions"><RecommendedActions lang={lang} snapshot={sensorFresh ? sensorTelemetry : null} now={now} /></div>}
         {showManual && partialManual && <ManualAssessment values={partialManual} lang={lang} />}
         {!showManual || partialManual ? null : showManualResults ? (
           <>
@@ -1299,136 +1318,196 @@ const monitorLabels = {
   turbidity: { en: 'Turbidity', tl: 'Labo ng Tubig', unit: ' NTU', decimals: 2, Icon: Droplets }
 } as const;
 
-function SensorFishComparison({ telemetry, live, fish, rule, lang }: {
-  telemetry: SensorTelemetry | null; live: boolean; fish: FishSpecies[]; rule: TurbidityAlertRule | null; lang: Lang;
+function FishSuitabilityPage({ telemetry, live, fish, rule, lang, onBackToHome }: {
+  telemetry: SensorTelemetry | null; live: boolean; fish: FishSpecies[]; rule: TurbidityAlertRule | null;
+  lang: Lang; onBackToHome: () => void;
 }) {
   const tl = lang === 'tl';
-  const values = monitoringValues(telemetry);
+  const title = tl ? 'Suriin ang Tugma ng Isda' : 'Analyze Fish Suitability';
+  const freshUntil = live ? sensorFreshUntil(telemetry) : null;
+  const [expiredAt, setExpiredAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (freshUntil === null || freshUntil <= Date.now()) return;
+    const timer = window.setTimeout(() => setExpiredAt(freshUntil), freshUntil - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [freshUntil]);
+  const latest = freshUntil !== null && freshUntil !== expiredAt && freshUntil > Date.now() ? telemetry : null;
+  const values = monitoringValues(latest);
   const profiles = fish.filter(profile => activeSpecies.some(species => species.id === profile.id));
   const statuses = monitoringStatuses(values, rule);
-  const critical = live ? suitabilityParameters.filter(key => statuses[key] === 'critical') : [];
-  const canAnalyze = live && telemetry !== null && profiles.length > 0 && Object.values(values).some(value => value !== null);
-  const [snapshot, setSnapshot] = useState<{
-    data: ReturnType<typeof analyzeSensorSuitability>; turbidity: ReturnType<typeof sensorTurbidityDisplay>; time: string; id: number;
-  } | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  useEffect(() => { if (!live || critical.length) setSnapshot(null); }, [live, critical.length]);
-  const result = live && !critical.length && !snapshot?.data.critical.length ? snapshot?.data : null;
-  const provisionalTurbidity = result && result.missing.includes('turbidity') ? snapshot?.turbidity : null;
-  const missing = result?.missing.filter(key => key !== 'turbidity' || provisionalTurbidity?.value == null) ?? [];
-  const matches = result?.matches ?? [];
-  const detail = matches.find(row => row.fish.id === selected) ?? matches[0];
-  const tied = matches.filter(row => row.rank === 1).length > 1;
-  const fullMatch = matches[0] && matches[0].matches.length === result?.measured;
-  const analyze = () => {
-    if (!canAnalyze || !telemetry) return;
-    setSnapshot({
-      data: analyzeSensorSuitability(profiles, values, rule),
-      turbidity: sensorTurbidityDisplay(telemetry.turbidityNtu, telemetry.voltage, telemetry.turbidityEstimated),
-      time: telemetry.sampledAt ?? telemetry.recordedAt, id: telemetry.id
-    });
-    setSelected(null);
-  };
+  const critical = suitabilityParameters.filter(key => statuses[key] === 'critical');
+  const hasCritical = critical.length > 0;
+  const canAnalyze = latest !== null && profiles.length > 0 && Object.values(values).some(value => value !== null);
+  const current = latest ? {
+    readings: values, statuses,
+    turbidity: sensorTurbidityDisplay(latest.turbidityNtu, latest.voltage, latest.turbidityEstimated),
+    recordedAt: latest.sampledAt ?? latest.recordedAt, id: latest.id,
+    assignmentId: latest.assignmentId, deviceId: latest.deviceId
+  } : null;
+  const [snapshot, setSnapshot] = useState<(NonNullable<typeof current> & { data: ReturnType<typeof analyzeSensorSuitability> }) | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [attempted, setAttempted] = useState(false);
+  const snapshotWasCritical = Boolean(snapshot?.data.critical.length);
+  const changedAssignment = snapshot && current &&
+    (snapshot.assignmentId !== current.assignmentId || snapshot.deviceId !== current.deviceId);
+  // A Critical sample can be inspected, but it must never leave an earlier match visible.
+  const invalidate = !current || Boolean(changedAssignment) || (hasCritical
+    ? !snapshotWasCritical || snapshot?.id !== current.id
+    : snapshotWasCritical);
+  useEffect(() => {
+    if (invalidate) setSnapshot(null);
+  }, [invalidate]);
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, []);
 
-  return <section className="dashboard-fish" aria-labelledby="sensor-fish-heading">
-    <header className="dashboard-section-heading">
-      <h2 id="sensor-fish-heading"><Fish size={23} aria-hidden="true" />{tl ? 'Suriin ang Tugma ng Isda' : 'Analyze Fish Suitability'}</h2>
-      <button type="button" className="primary-button min-h-11 disabled:opacity-60" disabled={!canAnalyze} onClick={analyze}>
-        <Fish size={16} aria-hidden="true" />{tl ? 'Suriin' : 'Analyze'}
-      </button>
-    </header>
-    {critical.length ? <div className="dashboard-fish-note" data-tone="critical" role="status">
-      <strong>{tl ? 'Walang rekomendasyon' : 'No recommendation'}</strong>
-      <span>{tl ? 'Kumpirmadong kritikal' : 'Confirmed critical'}: {critical.map(key => monitorLabels[key][lang]).join(', ')}</span>
-    </div> : !result ? <p className="dashboard-fish-empty" role="status">{!live
-      ? (tl ? 'Naghihintay ng bagong sukat mula sa ESP32.' : 'Waiting for fresh sensor readings.')
-      : canAnalyze ? (tl ? 'Wala pang pagsusuri.' : 'No analysis yet.')
-        : (tl ? 'Walang valid na sukat o fish range.' : 'No valid readings or species ranges.')}</p>
-    : <>
-      <div className="dashboard-fish-note" data-tone={result.missing.length || !fullMatch ? 'warning' : 'safe'} role="status">
-        <strong>{!matches.length ? (tl ? 'Walang species na may sapat na saklaw' : 'No species with complete ranges for these readings')
-          : !fullMatch ? (tl ? 'Walang ganap na tugma' : 'No full match')
-            : result.missing.length ? (tl ? 'Paunang tugma' : 'Preliminary match')
-              : tied ? (tl ? 'Tabla ang nanguna' : 'Tied best match') : (tl ? 'Pinakamalapit sa nasukat' : 'Best match for measured conditions')}</strong>
-        <span>{result.measured}/{suitabilityParameters.length} {tl ? 'parameter na ginamit' : 'parameters used'}
-          {missing.length > 0 && ` · ${tl ? 'Kulang' : 'Missing'}: ${missing.map(key => monitorLabels[key][lang]).join(', ')}`}
-          {tied && result.missing.length > 0 && (tl ? ' · Tabla ang nanguna' : ' · Tied top matches')}</span>
+  const analyze = () => {
+    if (!canAnalyze || !current || freshUntil === null || Date.now() >= freshUntil) return;
+    setSnapshot({ ...current, data: analyzeSensorSuitability(profiles, values, rule) });
+    setAttempted(true);
+  };
+  const unavailable = !current
+    ? (tl ? 'Naghihintay ng bagong sukat mula sa ESP32.' : 'Waiting for fresh sensor readings.')
+    : (tl ? 'Walang valid na sukat o fish range.' : 'No valid readings or species ranges.');
+  const criticalNotice = <div className="dashboard-fish-note" data-tone="critical" role="status">
+    <strong>{tl ? 'Walang rekomendasyon' : 'No recommendation'}</strong>
+    <span>{tl ? 'Kumpirmadong kritikal' : 'Confirmed critical'}: {critical.map(key => monitorLabels[key][lang]).join(', ')}</span>
+  </div>;
+  const analysis = invalidate ? null : snapshot;
+  const water = analysis ?? current;
+  const hasReadings = water && (Object.values(water.readings).some(value => value !== null) || water.turbidity.value !== null);
+  const leaders = analysis && !hasCritical ? analysis.data.matches.filter(row => row.rank === 1) : [];
+  const highest = leaders[0];
+  const best = highest && highest.matches.length > 0 ? highest : null;
+  const tie = best && leaders.length > 1;
+  const newSample = canAnalyze && current && analysis && current.id !== analysis.id && compareSensorSamples(current, analysis) > 0;
+  const missing = analysis?.data.missing.map(key => monitorLabels[key][lang]) ?? [];
+  const matchLabel = tl ? 'Tugma' : 'Match';
+
+  return <section className="fish-results" aria-labelledby="sensor-fish-heading">
+    <header className="fish-results-header">
+      <div className="fish-results-heading-content">
+        <button type="button" className="fish-back-link" onClick={onBackToHome}>
+          <ArrowLeft size={16} aria-hidden="true" />{tl ? 'Bumalik sa Home' : 'Back to Home'}
+        </button>
+        <h1 id="sensor-fish-heading" ref={heading} tabIndex={-1}>{title}</h1>
       </div>
-      {detail && <div className="dashboard-fish-grid">
-        <ol className="dashboard-fish-list">
-          {matches.map(row => <li key={row.fish.id}>
-            <button type="button" aria-pressed={detail.fish.id === row.fish.id} onClick={() => setSelected(row.fish.id)}>
-              <span className="dashboard-fish-rank">#{row.rank}</span>
-              <img src={fishImageSrc(row.fish.id)} alt="" width={76} height={48} />
-              <span className="dashboard-fish-name"><strong>{row.fish.name}</strong>
-                <progress max={100} value={row.percentage} aria-label={`${row.fish.name}: ${row.percentage}% ${tl ? 'pasok' : 'in-range match'}`} />
-              </span>
-              <span className="dashboard-fish-score"><strong>{row.percentage}%</strong><small>{row.matches.length}/{result.measured} {tl ? 'pasok' : 'in range'}</small></span>
-            </button>
-          </li>)}
-        </ol>
-        <div className="dashboard-fish-summary">
-          <h3>{tl ? 'Tugma ng bawat sukat' : 'Parameter Match'} <span>· {detail.fish.name}</span></h3>
-          <dl>
-            {suitabilityParameters.map(key => {
-              const info = monitorLabels[key];
-              const check = detail.checks.find(item => item.key === key);
-              if (key === 'turbidity' && provisionalTurbidity?.value != null) return <div key={key}>
-                <dt><info.Icon size={16} aria-hidden="true" />{info[lang]}</dt>
-                <dd><strong title={approximateTurbidityNote(tl)}>{provisionalTurbidity.value.toFixed(info.decimals)}{info.unit}</strong>
-                  <small>{turbidityStatusLabel(provisionalTurbidity.status, tl)}</small></dd>
-                <dd data-fit="missing">{tl ? 'Hindi kasama sa score' : 'Not scored'}</dd>
-              </div>;
-              const label = !check ? (tl ? 'Walang sukat' : 'Not measured')
-                : check.result === 'within' ? (tl ? 'Pasok' : 'In range')
-                  : check.result === 'below' ? (tl ? 'Mababa' : 'Below range') : (tl ? 'Mataas' : 'Above range');
-              return <div key={key}><dt><info.Icon size={16} aria-hidden="true" />{info[lang]}</dt>
-                <dd>{check ? <><strong>{check.value}{info.unit}</strong><small>{check.min}–{check.max}{info.unit}</small></> : '—'}</dd>
-                <dd data-fit={check?.result ?? 'missing'}>{label}</dd></div>;
-            })}
-          </dl>
-        </div>
-      </div>}
-      {result.unscored.length > 0 && <p className="dashboard-fish-foot">{tl ? 'Walang score dahil kulang ang range' : 'Not scored (missing ranges)'}: {result.unscored.map(row => row.fish.name).join(', ')}</p>}
-      {snapshot && <p className="dashboard-fish-foot">
-        <time dateTime={snapshot.time}>{new Date(snapshot.time).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} PHT</time>
-        {snapshot.id !== telemetry?.id && (tl ? ' · May bagong sample' : ' · New sample available')}
-        {tl ? ' · Hindi ito pahintulot na mag-stock.' : ' · Not a stocking recommendation.'}
-      </p>}
-    </>}
+    </header>
+    <div className="fish-analysis-workspace">
+      <section className="fish-result-water" aria-labelledby="fish-result-water-heading">
+        <header>
+          <h2 id="fish-result-water-heading"><Droplets size={18} aria-hidden="true" />{tl ? 'Kalidad ng Tubig' : 'Water Quality Analysis'}</h2>
+          {water && hasReadings && <time dateTime={water.recordedAt}><CalendarDays size={15} aria-hidden="true" />
+            {analysis ? (tl ? 'Sinuring sample: ' : 'Analyzed sample: ') : (tl ? 'Live na sample: ' : 'Live sample: ')}
+            {new Date(water.recordedAt).toLocaleString(tl ? 'fil-PH' : 'en-PH', {
+              dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Manila'
+            })} PHT</time>}
+        </header>
+        <dl>
+          {suitabilityParameters.map(key => {
+            const info = monitorLabels[key];
+            const estimated = key === 'turbidity' && water?.readings.turbidity === null;
+            const value = (estimated ? water?.turbidity.value : water?.readings[key]) ?? null;
+            const status = estimated ? water?.turbidity.status : water?.statuses[key];
+            const StatusIcon = status === 'safe' ? Check : AlertTriangle;
+            return <div key={key} className="fish-result-reading" data-parameter={key}>
+              <dt><span className="fish-reading-icon"><info.Icon size={16} aria-hidden="true" /></span>{key === 'ph' && !tl ? 'pH Level' : info[lang]}</dt>
+              <dd>
+                {value !== null ? <>
+                  <strong>{value.toFixed(info.decimals)}{info.unit && <small>{info.unit}</small>}</strong>
+                  {status && <span className="fish-reading-status" data-status={status}>
+                    <StatusIcon size={13} aria-hidden="true" />{shortStatusText(status, lang)}
+                  </span>}
+                  {estimated && <p className="fish-result-estimate">{tl ? 'Tantyang NTU. Hindi kasama sa score.' : 'Estimated NTU. Not scored.'}</p>}
+                </> : water && <span className="fish-result-estimate">{tl ? 'Walang valid na sukat' : 'No valid reading'}</span>}
+              </dd>
+            </div>;
+          })}
+        </dl>
+        <footer className="fish-result-controls">
+          {!canAnalyze ? <p role="status">{unavailable}</p>
+            : newSample ? <p role="status" className="fish-result-update">{tl ? 'May bagong sample' : 'New sample available'}</p> : null}
+          <button type="button" className="primary-button min-h-11 disabled:opacity-60" disabled={!canAnalyze} onClick={analyze}>
+            {attempted ? <RefreshCw size={16} aria-hidden="true" /> : <Fish size={16} aria-hidden="true" />}
+            {attempted ? (tl ? 'Suriin Muli' : 'Analyze Again') : (tl ? 'Suriin' : 'Analyze')}
+          </button>
+        </footer>
+      </section>
+      <section className="fish-result-panel" aria-labelledby="fish-result-panel-heading" data-empty={!hasCritical && !analysis ? true : undefined}>
+        <header className="fish-result-panel-header">
+          <h2 id="fish-result-panel-heading"><Fish size={19} aria-hidden="true" />{tl ? 'Tugma ng Isda' : 'Fish Match'}</h2>
+        </header>
+        {hasCritical && criticalNotice}
+        {!hasCritical && !analysis && <p className="fish-result-placeholder" role="status">{tl ? 'Wala pang resulta.' : 'No match calculated yet.'}</p>}
+        {analysis && <>
+          {best && <section className="fish-result-match" aria-labelledby="fish-result-match-heading">
+            <div className="fish-result-photos" data-tied={tie ? 'true' : undefined}>
+              {leaders.map(({ fish: species }) => <img key={species.id} src={fishImageSrc(species.id)} alt={species.name} width={400} height={200} />)}
+            </div>
+            <div className="fish-result-summary">
+              <div className="fish-result-leader">
+                <h3 id="fish-result-match-heading">{tie ? (tl ? 'Tabla ang Nanguna' : 'Tied for Best Match') : (tl ? 'Pinakatugmang Isda' : 'Best Matching Fish')}</h3>
+                <p className="fish-result-names">{leaders.map(row => row.fish.name).join(' / ')}</p>
+                <p>{tl ? `${best.matches.length} sa ${analysis.data.measured} ginamit na sukat ang pasok sa saklaw nito.`
+                  : `${best.matches.length} of ${analysis.data.measured} measured parameters in range.`}</p>
+              </div>
+              <div className="fish-result-ring" role="progressbar" aria-label={matchLabel} aria-valuenow={best.percentage}>
+                <svg viewBox="0 0 112 112" aria-hidden="true">
+                  <circle cx="56" cy="56" r="48" className="fish-result-track" />
+                  <circle cx="56" cy="56" r="48" pathLength="100" strokeDasharray={`${best.percentage} 100`} transform="rotate(-90 56 56)" />
+                </svg>
+                <span aria-hidden="true"><strong>{best.percentage}%</strong>{matchLabel}</span>
+              </div>
+            </div>
+          </section>}
+          <section className="fish-result-assessment" aria-labelledby="fish-result-assessment-heading">
+            <Info size={19} aria-hidden="true" />
+            <div>
+              <h3 id="fish-result-assessment-heading">{tl ? 'Paunang Pagtatasa' : 'Preliminary Assessment'}</h3>
+              <p><strong>{analysis.data.measured}/{suitabilityParameters.length} {tl ? 'valid na sukat' : 'valid parameters'}</strong>
+                {missing.length > 0 && ` · ${tl ? 'Hindi kasama sa score' : 'Not scored'}: ${missing.join(', ')}`}</p>
+              <p>{hasCritical ? (tl ? 'Hindi kinuwenta ang tugma dahil may kritikal na sukat.' : 'Matching is skipped when a measured parameter is Critical.')
+                : !best && !highest ? (tl ? 'Walang species na may sapat na saklaw para sa mga sukat na ito.' : 'No species with complete ranges for these readings.')
+                  : !best ? (tl ? 'Walang sukat na pasok sa saklaw ng mga species.' : 'No valid readings fell within a species range.')
+                    : (tl ? 'Hindi nito kinukumpirma na ligtas mag-stock.' : 'A match does not guarantee safe stocking conditions.')}</p>
+            </div>
+          </section>
+        </>}
+      </section>
+    </div>
   </section>;
 }
 
-function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lang, now, onManual }: {
-  telemetry: SensorTelemetry | null; requestState: RequestState; hardwareAssigned?: boolean;
-  lang: Lang; now: number; onManual: () => void;
+function LiveMonitoringOverview({ telemetry, live, requestState, hardwareAssigned, lang, now }: {
+  telemetry: SensorTelemetry | null; live: boolean; requestState: RequestState; hardwareAssigned?: boolean;
+  lang: Lang; now: number;
 }) {
   const tl = lang === 'tl';
-  const connection = sensorConnectionState(telemetry, now);
-  const live = requestState === 'ready' && connection === 'live';
-  const values = monitoringValues(telemetry);
+  const current = live ? telemetry : null;
+  const values = monitoringValues(current);
   const statuses = monitoringStatuses(values, proposedTurbidityRule);
   const assessed = Object.values(statuses).filter(status => status !== null);
-  const tone = !live || !assessed.length ? 'neutral' : assessed.includes('critical') ? 'critical' : assessed.includes('warning') ? 'warning' : 'safe';
-  const overall = tone === 'neutral' ? (tl ? 'Walang live na pagtatasa' : 'No live assessment') : shortStatusText(tone, lang);
+  const tone = !assessed.length ? 'neutral' : assessed.includes('critical') ? 'critical' : assessed.includes('warning') ? 'warning' : 'safe';
   const receivedTime = telemetry ? Date.parse(telemetry.receivedAt ?? telemetry.recordedAt) : NaN;
   const recentlyUploaded = Number.isFinite(receivedTime) && now - receivedTime < SENSOR_OFFLINE_MS;
   const deviceLabel = requestState === 'loading' ? (tl ? 'Sinusuri...' : 'Checking...') : requestState === 'error' ? (tl ? 'Hindi makumpirma' : 'Unable to verify')
     : hardwareAssigned === false ? (tl ? 'Walang nakatalagang ESP32' : 'No monitoring device is currently assigned to your fishpen.')
       : !telemetry ? (tl ? 'Wala pang upload' : 'No upload yet') : !recentlyUploaded ? (tl ? 'Offline ang device' : 'Device offline')
         : !live ? (tl ? 'Lumang sukat' : 'Stale reading') : 'Live';
-  const sampleTime = telemetry ? Date.parse(telemetry.sampledAt ?? telemetry.recordedAt) : NaN;
-  const turbidity = sensorTurbidityDisplay(telemetry?.turbidityNtu, telemetry?.voltage, telemetry?.turbidityEstimated);
+  const sampledAt = current?.sampledAt ?? current?.recordedAt ?? '';
+  const sampleTime = Date.parse(sampledAt);
+  const turbidity = sensorTurbidityDisplay(current?.turbidityNtu, current?.voltage, current?.turbidityEstimated);
   const available = Object.values({ ...values, turbidity: turbidity.value }).filter(value => value !== null).length;
-  const coverage = live && available > 0 ? (tl ? `${available}/4 may sukat` : `${available}/4 readings available`) : '';
-  const turbidityExcluded = live && assessed.length > 0 && turbidity.value !== null && statuses.turbidity === null;
+  const coverage = available > 0 ? (tl ? `${available}/4 may sukat` : `${available}/4 readings available`) : '';
+  const turbidityExcluded = assessed.length > 0 && turbidity.value !== null && statuses.turbidity === null;
   const Condition = tone === 'safe' ? Check : tone === 'neutral' ? Activity : AlertTriangle;
   return <section className="dashboard-monitor" aria-label={tl ? 'Kasalukuyang mga sukat' : 'Current measurements'}>
     <div className="dashboard-monitor-grid">
       <div className="dashboard-condition" data-tone={tone}>
         <Condition size={26} aria-hidden="true" />
         <div>
-          <h2>{tl ? 'Kalagayan ng Tubig' : 'Overall Water Condition'}</h2><strong>{overall}</strong>
+          <h2>{tl ? 'Kalagayan ng Tubig' : 'Overall Water Condition'}</h2>
+          {tone !== 'neutral' && <strong>{shortStatusText(tone, lang)}</strong>}
           {coverage && <small>{coverage}</small>}
           {turbidityExcluded && <small className="block">{tl ? 'Hindi kasama ang labo sa kondisyon ng tubig' : 'Overall status excludes turbidity'}</small>}
         </div>
@@ -1437,29 +1516,25 @@ function LiveMonitoringOverview({ telemetry, requestState, hardwareAssigned, lan
         const info = monitorLabels[key];
         const isTurbidity = key === 'turbidity';
         const value = isTurbidity ? turbidity.value : values[key];
-        const output = value === null ? '\u2014' : value.toFixed(info.decimals);
-        const status = live ? statuses[key] : null;
-        const displayPreview = isTurbidity && live ? turbidity.status : null;
+        const status = statuses[key];
+        const displayPreview = isTurbidity ? turbidity.status : null;
         const approximate = isTurbidity && value !== null ? (tl ? 'Tantyang NTU mula sa sensor' : 'Approximate sensor NTU') : undefined;
         return <article key={key} className="dashboard-metric" aria-label={info[lang]} aria-description={approximate}>
           <h2 data-metric={key}><info.Icon size={19} aria-hidden="true" />{info[lang]}</h2>
-          <strong title={approximate}>
-            {output}{value !== null && <small>{info.unit}</small>}
-          </strong>
-          {status ? <span className={measurementBadge(status)}>{shortStatusText(status, lang)}</span>
-            : displayPreview ? <span className={measurementBadge(displayPreview)}>{turbidityStatusLabel(displayPreview, tl)}</span>
-              : value === null ? <span className="dashboard-metric-neutral">{tl ? 'Walang valid na sukat' : 'No valid reading'}</span>
-                : live ? <span className="dashboard-metric-neutral">{tl ? 'Hindi tinatasa' : 'Not assessed'}</span> : null}
-          {isTurbidity && value !== null && live && <span className="dashboard-metric-neutral">Live</span>}
+          {value !== null && <>
+            <strong title={approximate}>{value.toFixed(info.decimals)}{info.unit && <small>{info.unit}</small>}</strong>
+            {status ? <span className={measurementBadge(status)}>{shortStatusText(status, lang)}</span>
+              : displayPreview ? <span className={measurementBadge(displayPreview)}>{turbidityStatusLabel(displayPreview, tl)}</span>
+                : <span className="dashboard-metric-neutral">{tl ? 'Hindi tinatasa' : 'Not assessed'}</span>}
+            {isTurbidity && <span className="dashboard-metric-neutral">Live</span>}
+          </>}
         </article>;
       })}
     </div>
     <div className="dashboard-device-line">
       <span><Radio size={15} aria-hidden="true" />{telemetry ? `${telemetry.deviceName} · ${deviceLabel}` : deviceLabel}</span>
-      {telemetry && <span>{telemetry.sampledAt === null ? (tl ? 'Hindi alam ang oras ng sukat' : 'Sample time unknown')
-        : Number.isFinite(sampleTime) ? `${live ? '' : (tl ? 'Huling sukat: ' : 'Last reading: ')}${new Date(sampleTime).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} (PHT)` : ''}</span>}
-      {tone === 'neutral' ? <button type="button" className="soft-button" onClick={onManual}>{tl ? 'Manu-manong pagsusuri' : 'Open manual test'}</button>
-        : <a href="#farmer-recommended-actions">{tl ? 'Mga rekomendasyon' : 'View sensor recommendations'}</a>}
+      {available > 0 && Number.isFinite(sampleTime) && <time dateTime={sampledAt}>{new Date(sampleTime).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} (PHT)</time>}
+      {tone !== 'neutral' && <a href="#farmer-recommended-actions">{tl ? 'Tingnan ang mga rekomendasyon' : 'View recommendations'}</a>}
     </div>
   </section>;
 }

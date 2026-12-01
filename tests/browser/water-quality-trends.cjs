@@ -56,6 +56,7 @@ async function main() {
     };
     await page.route('**/api/**', routeApi);
     const go = () => page.goto(new URL('/dashboard', base).href);
+    const goToFish = () => page.goto(new URL('/fish-suitability', base).href);
     const trend = page.getByRole('region', { name: 'Water Quality Trends' });
     const fish = page.getByRole('region', { name: 'Analyze Fish Suitability' });
     const analyze = fish.getByRole('button', { name: 'Analyze', exact: true });
@@ -66,7 +67,7 @@ async function main() {
       await go();
       await text(trend, 'No historical readings yet');
       assert.equal(await page.locator('.dashboard-monitor-grid article').count(), 4);
-      assert.ok(await analyze.isDisabled());
+      assert.equal(await analyze.count(), 0);
       assert.ok(await noOverflow());
       if (width === 320) {
         await trend.getByRole('button', { name: '7 Days' }).click();
@@ -128,33 +129,41 @@ async function main() {
     await text(overall, '3/4 readings available');
     await text(overall, 'Overall status excludes turbidity');
     assert.notEqual(await overall.getAttribute('data-tone'), 'critical');
+    await goToFish();
     await analyze.click();
-    await text(fish, 'Preliminary match');
-    await fish.getByText(/2\/4 parameters used · Missing: Dissolved Oxygen ·/).waitFor();
+    await text(fish, 'Preliminary Assessment');
+    await text(fish, '2/4 valid parameters');
     await text(fish, '110.00 NTU');
-    await text(fish.locator('dl [data-fit="missing"]').filter({ hasText: 'Not scored' }).locator('..'), 'Critical');
-    await text(fish, 'Not scored');
-    assert.ok(await fish.getByRole('progressbar').count() >= 2);
-    await page.waitForFunction(() => [...document.querySelectorAll('.dashboard-fish-list img')].every(img => img.complete && img.naturalWidth > 0));
+    await text(fish.locator('.fish-result-reading').filter({ hasText: 'Turbidity' }), 'Critical');
+    await text(fish, 'Estimated NTU. Not scored.');
+    assert.equal(await fish.getByRole('progressbar').count(), 1);
+    await page.waitForFunction(() => {
+      const images = Array.from(document.querySelectorAll('.fish-result-photos img'));
+      return images.length > 0 && images.every(img => img.complete && img.naturalWidth > 0);
+    });
     assert.ok(await noOverflow());
     fixture = 'full';
     await go();
     const turbidity = page.getByRole('article', { name: 'Turbidity' });
     await text(turbidity, 'Live');
     await text(turbidity, 'Safe');
+    await goToFish();
     await analyze.click();
-    await text(fish, 'Preliminary match');
-    await fish.getByText(/3\/4 parameters used/).waitFor();
+    await text(fish, 'Preliminary Assessment');
+    await text(fish, '3/4 valid parameters');
     await text(fish, '30.00 NTU');
     fixture = 'critical';
     await go();
     await text(overall, '4/4 readings available');
     await text(overall, 'Overall status excludes turbidity');
     assert.equal(await overall.getAttribute('data-tone'), 'critical');
+    await goToFish();
     await text(fish, 'No recommendation');
     await text(fish, 'Confirmed critical: Dissolved Oxygen');
     await analyze.click();
+    await text(fish.locator('.fish-result-reading').filter({ hasText: 'Dissolved Oxygen' }), 'Critical');
     assert.equal(await fish.getByRole('progressbar').count(), 0);
+    assert.equal(await fish.getByRole('img').count(), 0);
     fixture = 'boundary';
     for (const [ntu, status] of [[55, 'Safe'], [55.01, 'Warning'], [100, 'Warning'], [100.01, 'Critical']]) {
       boundaryNtu = ntu;
@@ -166,11 +175,12 @@ async function main() {
       await trend.getByText('View readings', { exact: true }).click();
       await text(trend, 'Latest reading per 15 minutes.');
       await text(trend.getByRole('table'), `${ntu.toFixed(2)} NTU · ${status}`);
+      await goToFish();
       await analyze.click();
-      await fish.getByText(/3\/4 parameters used/).waitFor();
+      await text(fish, '3/4 valid parameters');
       await text(fish, `${ntu.toFixed(2)} NTU`);
-      await text(fish.locator('dl [data-fit="missing"]').filter({ hasText: 'Not scored' }).locator('..'), status);
-      await text(fish, 'Not scored');
+      await text(fish.locator('.fish-result-reading').filter({ hasText: 'Turbidity' }), status);
+      await text(fish, 'Estimated NTU. Not scored.');
     }
     fixture = 'out-of-range';
     for (const [width, observed] of [[320, true], [390, false]]) {
@@ -178,8 +188,8 @@ async function main() {
         deviceScaleFactor: 2, viewport: { width, height: 850 } });
       phone.setDefaultTimeout(10000);
       phone.on('pageerror', e => errors.push(e.message));
-      if (observed) await phone.clock.setFixedTime(new Date(now));
-      else await phone.addInitScript(() => {
+      await phone.clock.setFixedTime(new Date(now + (observed ? 0 : 20_000)));
+      if (!observed) await phone.addInitScript(() => {
         Object.defineProperty(window, 'ResizeObserver', { value: undefined });
         Object.defineProperty(Intl.DateTimeFormat.prototype, 'formatRange', { value: undefined });
       });
@@ -187,12 +197,13 @@ async function main() {
       await phone.goto(new URL('/dashboard', base).href);
       const mobileTrend = phone.getByRole('region', { name: 'Water Quality Trends' });
       const mobileTurbidity = phone.getByRole('article', { name: 'Turbidity' });
-      await mobileTurbidity.getByText('60.65 NTU', { exact: true }).waitFor().catch(async error => {
-        const visible = await phone.locator('body').innerText();
-        throw new Error(`Mobile ${width}px: ${error.message}\nPage errors: ${errors.join('; ')}\n${visible.slice(0, 300)}`);
-      });
-      await phone.locator('.dashboard-device-line').getByText(/Live|Stale reading|Device offline/).first().waitFor();
-      if (observed) await text(mobileTurbidity, 'Warning');
+      await phone.locator('.dashboard-device-line').getByText(observed ? /Fixture ESP32.*Live/ : /Stale reading/).waitFor();
+      if (observed) {
+        await text(mobileTurbidity, '60.65 NTU');
+        await text(mobileTurbidity, 'Warning');
+      } else {
+        assert.equal((await mobileTurbidity.innerText()).trim(), 'Turbidity');
+      }
       assert.doesNotMatch(await mobileTurbidity.innerText(), /reference|estimated|provisional/i);
       assert.equal(await mobileTrend.getByText(/No calibrated/).count(), 0);
       const svg = mobileTrend.locator('svg.recharts-surface[tabindex="0"]');
@@ -219,9 +230,8 @@ async function main() {
         assert.equal(await toggle.getAttribute('aria-pressed'), 'false', name);
       }
       await text(mobileTrend, 'Turbidity NTU is a sensor estimate.');
-      const turbidityTrace = svg.locator('.recharts-line-curve[stroke="#157047"]').first();
-      await turbidityTrace.waitFor({ state: 'attached' });
-      assert.ok(await turbidityTrace.evaluate(path => path.getTotalLength() > 0 && getComputedStyle(path).strokeDasharray === 'none'));
+      await phone.waitForFunction(() => Array.from(document.querySelectorAll('.dashboard-trend-plot .recharts-line-curve[stroke="#157047"]'))
+        .some(path => path.getTotalLength() > 0 && getComputedStyle(path).strokeDasharray === 'none'));
       assert.ok(await svg.locator('circle[fill="#157047"]').count() > 0);
       assert.equal(await mobileTrend.getByText('No valid readings for the selected period and parameters.').count(), 0);
       await text(mobileTrend, '5 samples · PHT');

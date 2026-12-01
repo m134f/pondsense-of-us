@@ -39,7 +39,7 @@ export function ManualFishComparison({ values, fish, lang }: { values: Partial<W
               return <div key={check.key} className="flex flex-wrap justify-between gap-x-2">
                 <dt className="font-medium">{sensorActionName(check.key, lang)}: {check.value}{unit}</dt>
                 <dd className="text-slate-700">{check.result === 'unknown' ? (tl ? 'Walang beripikadong saklaw' : 'No verified range')
-                  : <>{check.result === 'within' ? (tl ? 'Pasok sa saklaw' : 'Within range') : (tl ? 'Labas sa saklaw' : 'Outside range')} ({check.min}\u2013{check.max}{unit})</>}</dd>
+                  : <>{check.result === 'within' ? (tl ? 'Pasok sa saklaw' : 'Within range') : (tl ? 'Labas sa saklaw' : 'Outside range')} ({check.min}{'\u2013'}{check.max}{unit})</>}</dd>
               </div>;
             })}</dl>
           </div>

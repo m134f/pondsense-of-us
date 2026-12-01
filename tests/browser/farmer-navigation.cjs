@@ -5,7 +5,7 @@ const { chromium } = require(process.env.PONDSENSE_PLAYWRIGHT || 'playwright');
 const base = new URL(process.env.PONDSENSE_BROWSER_URL || 'http://127.0.0.1:5188');
 const screenshots = process.env.PONDSENSE_NAV_SCREENSHOTS;
 assert.ok(['127.0.0.1', 'localhost'].includes(base.hostname));
-const links = ['Home', 'Analysis', 'Session History', 'Harvest', 'Account & Settings'];
+const links = ['Home', 'Fish Suitability', 'Analysis', 'Session History', 'Harvest', 'Account & Settings'];
 
 async function main() {
   const browser = await chromium.launch({ channel: process.env.PONDSENSE_BROWSER_CHANNEL || 'msedge', headless: true });
@@ -49,10 +49,20 @@ async function main() {
       assert.ok(await noOverflow(), `Header overflow at ${width}px`);
       if (width > 900) {
         await sidebar.getByRole('link', { name: 'Home', exact: true }).waitFor();
+        const fish = sidebar.getByRole('link', { name: 'Fish Suitability', exact: true });
+        assert.equal(await fish.getAttribute('href'), '/fish-suitability');
         await sidebar.getByRole('link', { name: 'Account & Settings', exact: true }).waitFor();
         await checkBrand(sidebar.locator('.farmer-brand'), 28);
         assert.equal(await toggle.count(), 0);
         if (screenshots && width === 1440) await page.screenshot({ path: join(screenshots, 'desktop.png') });
+        if (width === 1440) {
+          await fish.click();
+          await page.waitForURL('**/fish-suitability');
+          await page.getByRole('heading', { level: 1, name: 'Analyze Fish Suitability' }).waitFor();
+          assert.equal(await fish.getAttribute('aria-current'), 'page');
+          await page.reload();
+          await page.getByRole('heading', { level: 1, name: 'Analyze Fish Suitability' }).waitFor();
+        }
         continue;
       }
       assert.equal(await sidebar.isVisible(), false);
@@ -88,6 +98,16 @@ async function main() {
       if (screenshots && width === 390) await page.screenshot({ path: join(screenshots, 'mobile.png') });
       if (width === 390) {
         await toggle.tap();
+        await drawer.getByRole('link', { name: 'Fish Suitability', exact: true }).tap();
+        await page.waitForURL('**/fish-suitability');
+        await page.getByRole('heading', { level: 1, name: 'Analyze Fish Suitability' }).waitFor();
+        await drawer.waitFor({ state: 'hidden' });
+        await toggle.tap();
+        assert.equal(await drawer.getByRole('link', { name: 'Fish Suitability', exact: true }).getAttribute('aria-current'), 'page');
+        await drawer.getByRole('link', { name: 'Home', exact: true }).tap();
+        await page.waitForURL('**/dashboard');
+        await page.getByRole('region', { name: 'Water Quality Trends' }).waitFor();
+        await toggle.tap();
         await drawer.getByRole('link', { name: 'Account & Settings', exact: true }).tap();
         await page.waitForURL('**/profile');
         await page.getByRole('heading', { name: 'Account & Settings', exact: true }).waitFor();
@@ -104,7 +124,7 @@ async function main() {
       await drawer.waitFor({ state: 'hidden' });
       assert.equal(await sidebar.getByRole('link', { name: 'Session History' }).getAttribute('aria-current'), 'page');
     }
-    console.log('Passed single Account & Settings entry, square logos, drawer focus, navigation, and fishpen highlight at six widths.');
+    console.log('Passed Fish Suitability routing, returning to Home graphs, drawer focus, logo fit, and fishpen highlight at six widths.');
   } finally {
     await browser.close();
   }
