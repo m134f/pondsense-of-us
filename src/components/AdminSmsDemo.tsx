@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { apiJson } from '../lib/api';
-import { AdminLoad, adminTime, useAdminResource } from './AdminControls';
+import { AdminBadge, AdminHeading, AdminLoad, adminTime, useAdminResource } from './AdminControls';
 
 type Demo = {
   enabled: boolean; configured: boolean; storageReady: boolean; shared: boolean; productionReviewed: boolean;
@@ -30,12 +30,22 @@ export function AdminSmsDemo() {
     } finally { setChecking(false); }
   };
 
-  return <section className="admin-panel max-w-xl space-y-4" aria-label="Automatic SMS demo">
+  const title = data?.productionReviewed === false ? 'Automatic SMS Demo' : 'Automatic Water Quality SMS';
+
+  return <>
+    <AdminHeading title={title} />
+    <section className="admin-panel max-w-xl space-y-4" aria-label={title}>
     <AdminLoad resource={resource} />
-    {data && <>
+    {data?.productionReviewed && <dl className="grid gap-2">
+      <div><dt className="inline font-semibold">Automatic farmer SMS: </dt>
+        <dd className="inline"><AdminBadge tone={data.configured ? 'good' : 'warning'}>{data.configured ? 'Enabled' : 'Provider not configured'}</AdminBadge></dd></div>
+      <div><dt className="inline font-semibold">Farmer water SMS review: </dt><dd className="inline">Approved</dd></div>
+      <div><dt className="inline font-semibold">Recipients: </dt><dd className="inline">Assigned farmer only</dd></div>
+    </dl>}
+    {data && !data.productionReviewed && <>
       <dl className="grid gap-2">
         <div><dt className="inline font-semibold">Demo mode: </dt><dd className="inline">{data.active ? 'Armed' : !data.enabled ? 'Off' : 'Not armed'}</dd></div>
-        <div><dt className="inline font-semibold">Farmer water SMS review: </dt><dd className="inline">{data.productionReviewed ? 'Approved' : 'Pending review'}</dd></div>
+        <div><dt className="inline font-semibold">Farmer water SMS review: </dt><dd className="inline">Pending review</dd></div>
         <div><dt className="inline font-semibold">Approved phone: </dt><dd className="inline">{data.recipientEnding ? `Ending in ${data.recipientEnding}` : 'Not configured'}</dd></div>
         {data.scope && <>
           <div><dt className="inline font-semibold">Scope: </dt><dd className="inline">Device #{data.scope.deviceId} · Fishpen #{data.scope.fishpenId}</dd></div>
@@ -58,5 +68,6 @@ export function AdminSmsDemo() {
         </p>}
       </div>
     </>}
-  </section>;
+    </section>
+  </>;
 }

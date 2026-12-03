@@ -11,6 +11,8 @@ async function main() {
     const now = Date.now();
     let assignmentMatches = true;
     let windowStatus = 'open';
+    let productionReviewed = false;
+    let configured = true;
     await page.route('**/api/**', async route => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
@@ -18,7 +20,7 @@ async function main() {
       if (path === '/api/admin/session') return route.fulfill({ json: { admin: { id: 1, role: 'admin' } } });
       if (path === '/api/admin/sms-demo/credits') return route.fulfill({ json: { balance: 2 } });
       if (path === '/api/admin/sms-demo') return route.fulfill({ json: {
-        enabled: true, active: assignmentMatches && windowStatus === 'open', configured: true, storageReady: true, shared: true, productionReviewed: false,
+        enabled: true, active: !productionReviewed && assignmentMatches && windowStatus === 'open', configured, storageReady: true, shared: true, productionReviewed,
         assignmentMatches, windowStatus,
         recipientEnding: '0001', scope: { deviceId: 7, fishpenId: 5, startsAt: now - 60000, endsAt: now + 60000 },
         latest: { kind: 'initial', parameters: 'ph,dissolvedOxygen', status: 'accepted', result: 'Handset delivery is not confirmed.' }
@@ -46,8 +48,25 @@ async function main() {
     await page.reload();
     await page.getByText('Not armed', { exact: true }).waitFor();
     await page.getByText('The test window has ended.', { exact: true }).waitFor();
+    productionReviewed = true;
+    assignmentMatches = false;
+    await page.reload();
+    const production = page.getByRole('region', { name: 'Automatic Water Quality SMS' });
+    await production.getByText('Enabled', { exact: true }).waitFor();
+    await production.getByText('Approved', { exact: true }).waitFor();
+    await production.getByText('Assigned farmer only', { exact: true }).waitFor();
+    for (const width of [320, 1440]) {
+      await page.setViewportSize({ width, height: 860 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.equal(await production.getByRole('button').count(), 0);
+      assert.equal(await production.getByText(/not armed|test window|configured ESP32|latest demo notification|ending in 0001/i).count(), 0);
+    }
+    configured = false;
+    await page.reload();
+    await production.getByText('Provider not configured', { exact: true }).waitFor();
+    assert.equal(await production.getByText('Enabled', { exact: true }).count(), 0);
     assert.deepEqual(posts, ['/api/admin/sms-demo/credits']);
-    console.log('Admin demo and credit status render on phone and desktop; there is no manual Send action.');
+    console.log('Production and demo SMS states render on phone and desktop without a manual Send action.');
   } finally { await browser.close(); }
 }
 

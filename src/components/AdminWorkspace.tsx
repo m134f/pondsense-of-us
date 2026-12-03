@@ -71,7 +71,7 @@ export function AdminWorkspace({ path, navigate }: { path: AdminSection; navigat
       {path === '/admin/dashboard' && <AdminOverview />}
       {path === '/admin/users' && <AdminUsers />}
       {path === '/admin/thresholds' && <AdminFishRanges />}
-      {path === smsDemoPath && <><AdminHeading title="Automatic SMS Demo" /><AdminSmsDemo /></>}
+      {path === smsDemoPath && <AdminSmsDemo />}
       {path === passkeysPath && <>
         <AdminHeading title="Passkeys" />
         <div className="admin-panel"><AdminDeviceSettings onTerminated={() => navigate('/admin/login')} /></div>
