@@ -134,8 +134,8 @@ async function main() {
     await text(fish, 'Preliminary Assessment');
     await text(fish, '2/3 match inputs available');
     await text(fish, '110.00 NTU');
-    await text(fish.locator('.fish-result-reading').filter({ hasText: 'Turbidity' }), 'Provisional Critical');
-    await text(fish, 'Estimated NTU');
+    await text(fish.locator('.fish-result-reading').filter({ hasText: 'Turbidity' }), 'Critical');
+    await text(fish, 'Calibration pending');
     assert.equal(await fish.getByRole('progressbar').count(), 1);
     await page.waitForFunction(() => {
       const images = Array.from(document.querySelectorAll('.fish-result-photos img'));
@@ -180,8 +180,8 @@ async function main() {
       await analyze.click();
       await text(fish, '3/3 match inputs available');
       await text(fish, `${ntu.toFixed(2)} NTU`);
-      await text(fish.locator('.fish-result-reading').filter({ hasText: 'Turbidity' }), `Provisional ${status}`);
-      await text(fish, 'Estimated NTU');
+      await text(fish.locator('.fish-result-reading').filter({ hasText: 'Turbidity' }), status);
+      await text(fish, 'Calibration pending');
     }
     fixture = 'out-of-range';
     for (const [width, observed] of [[320, true], [390, false]]) {

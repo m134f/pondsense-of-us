@@ -1427,9 +1427,9 @@ function FishSuitabilityPage({ telemetry, live, fish, rule, lang, onBackToHome }
                 {value !== null ? <>
                   <strong>{value.toFixed(info.decimals)}{info.unit && <small>{info.unit}</small>}</strong>
                   {status && <span className="fish-reading-status" data-status={status}>
-                    <StatusIcon size={13} aria-hidden="true" />{estimated ? (tl ? 'Paunang ' : 'Provisional ') : ''}{shortStatusText(status, lang)}
+                    <StatusIcon size={13} aria-hidden="true" />{shortStatusText(status, lang)}
                   </span>}
-                  {estimated && <p className="fish-result-estimate">{tl ? 'Tantyang NTU' : 'Estimated NTU'}</p>}
+                  {estimated && <p className="fish-result-estimate">{tl ? 'Hindi pa kalibrado' : 'Calibration pending'}</p>}
                 </> : water && <span className="fish-result-estimate">{tl ? 'Walang valid na sukat' : 'No valid reading'}</span>}
               </dd>
             </div>;
