@@ -10,6 +10,7 @@ import { migrateFishpenSms } from './migrations/fishpenSms';
 import { migrateOwnerFishpen } from './migrations/ownerFishpen';
 import { migrateSmsDemo } from './migrations/smsDemo';
 import { sharedHardwareRouter } from './routes/sharedHardware';
+import { adminSmsDemoRouter } from './routes/adminSmsDemo';
 import { sensorSmsMeasurements } from './services/FishpenSms';
 import { drainDemoIncidentSms, drainIncidentSms, queueDemoIncidentSms, queueIncidentSms } from './services/IncidentSms';
 import { assignedFishpen } from './services/OwnerFishpen';
@@ -48,7 +49,7 @@ test('Monitoring Device transfers atomically and keeps readings and SMS incident
         owner_user_id INT NOT NULL, fishpen_id INT NOT NULL, assignment_id CHAR(36) NOT NULL, turbidity_raw INT, turbidity_voltage DECIMAL(7,3),
         turbidity_ntu DECIMAL(8,2), temperature_c DECIMAL(5,2), ph DECIMAL(4,2), dissolved_oxygen DECIMAL(5,2),
         client_reading_id VARCHAR(80) NOT NULL, sampled_at DATETIME, water_contact_confirmed BOOLEAN NOT NULL,
-        recorded_at DATETIME NOT NULL, UNIQUE KEY one_upload (device_id, client_reading_id));
+        recorded_at DATETIME NOT NULL, synced_at DATETIME(3) NULL, UNIQUE KEY one_upload (device_id, client_reading_id));
       ALTER TABLE sms_critical_state ADD COLUMN assignment_id CHAR(36) NULL;
       ALTER TABLE sms_critical_notifications ADD COLUMN assignment_id CHAR(36) NULL;`);
     await migrateSmsDemo(db);
@@ -70,8 +71,8 @@ test('Monitoring Device transfers atomically and keeps readings and SMS incident
     const a = await farmer('Farmer A', '+639144444444', 'Pen A');
     const b = await farmer('Farmer B', '+639155555555', 'Pen B');
     const queue: Promise<void>[] = [];
-    const app = express().use(express.json()).use('/api', sharedHardwareRouter(db, true, body => ({
-      error: null, values: { rawValue: 1100, voltage: 1.628, ntu: null, temperatureC: 28, ph: Number(body.ph) }
+    const app = express().use(express.json()).use('/api', adminSmsDemoRouter(db, true)).use('/api', sharedHardwareRouter(db, true, body => ({
+      error: null, values: { rawValue: 1100, voltage: 1.628, ntu: 110, temperatureC: 28, ph: typeof body.ph === 'number' ? body.ph : null }
     }), event => {
       const input = { owner: event.owner, deviceId: event.deviceId, fishpenId: event.fishpenId,
         assignmentId: event.assignmentId, sourceId: event.telemetryId, sourceKind: 'telemetry' as const,
@@ -114,7 +115,7 @@ test('Monitoring Device transfers atomically and keeps readings and SMS incident
       chipId, assignmentId, clientReadingId, ph: 5.8, dissolvedOxygen: 2.4,
       verifiedParameters: ['ph', 'dissolvedOxygen'], waterContactConfirmed: true, sampledAt: new Date().toISOString()
     });
-    const upload = async (body: ReturnType<typeof uploadBody>) => {
+    const upload = async (body: Omit<ReturnType<typeof uploadBody>, 'ph'> & { ph: number | null }) => {
       const result = await req('/v2/hardware/readings', body, '', deviceKey);
       await Promise.all(queue.splice(0));
       return result;
@@ -197,25 +198,39 @@ test('Monitoring Device transfers atomically and keeps readings and SMS incident
       IPROG_SMS_DEMO_DEVICE_ID: String(online.credentialDeviceId), IPROG_SMS_DEMO_FISHPEN_ID: String(a.fishpenId), IPROG_SMS_DEMO_PHONE: demoPhone
     });
     startDemo();
+    const demoStatus = async () => (await req('/admin/sms-demo', undefined, adminCookie)).data;
+    assert.equal((await demoStatus()).assignmentMatches, false);
+    assert.equal((await demoStatus()).active, false);
     assert.equal((await upload(uploadBody(secondId, 'outside-demo-scope'))).status, 201);
     assert.equal((await demoRows()).length, 0);
     process.env.IPROG_SMS_DEMO_FISHPEN_ID = String(b.fishpenId);
+    const status = await demoStatus();
+    assert.equal(status.assignmentMatches, true);
+    assert.equal(status.windowStatus, 'open');
+    assert.equal(status.active, true);
+    const doOnly = (id: string) => ({ ...uploadBody(secondId, id), ph: null, verifiedParameters: ['dissolvedOxygen'] });
+    for (const id of ['offline-critical-1', 'offline-critical-2']) {
+      const replay = await req('/v2/hardware/sync', doOnly(id), '', deviceKey);
+      assert.equal(replay.status, 201);
+    }
+    assert.equal(queue.length, 0);
+    assert.equal((await demoRows()).length, 0);
     assert.equal((await upload({ ...uploadBody(secondId, 'unverified'), dissolvedOxygen: 6, verifiedParameters: ['dissolvedOxygen'] })).status, 201);
-    const demoFirst = uploadBody(secondId, 'demo-first');
+    const demoFirst = doOnly('demo-first');
     assert.equal((await upload(demoFirst)).status, 201);
     await upload(demoFirst);
     await drainDemoIncidentSms(db, provider);
     assert.equal((await demoRows()).length, 0);
     assert.equal(demoMock.length, 0);
     await delay(15);
-    assert.equal((await upload(uploadBody(secondId, 'demo-second'))).status, 201);
+    assert.equal((await upload(doOnly('demo-second'))).status, 201);
     await drainDemoIncidentSms(db, provider);
     assert.equal(demoMock.length, 1);
     assert.equal(demoMock[0].phone, demoPhone);
-    assert.match(demoMock[0].message, /^TEST ALERT - .*\n[^\n]*\npH: 5\.8; DO: 2\.4 mg\/L\n/);
+    assert.match(demoMock[0].message, /^TEST ALERT - .*\n[^\n]*\nDO: 2\.4 mg\/L\n/);
     const [notice] = await demoRows();
-    assert.deepEqual([notice.status, notice.critical_keys, notice.recipient_phone], ['accepted', 'ph,dissolvedOxygen', demoPhone]);
-    await upload(uploadBody(secondId, 'demo-still-critical'));
+    assert.deepEqual([notice.status, notice.critical_keys, notice.recipient_phone], ['accepted', 'dissolvedOxygen', demoPhone]);
+    await upload(doOnly('demo-still-critical'));
     await drainDemoIncidentSms(db, provider);
     assert.equal(demoMock.length, 1);
 
@@ -229,6 +244,7 @@ test('Monitoring Device transfers atomically and keeps readings and SMS incident
     assert.equal(demoMock.length, 1);
     assert.match((await demoRows())[1].provider_response, /Insufficient/);
     process.env.IPROG_SMS_DEMO_UNTIL_UTC = new Date().toISOString();
+    assert.equal((await demoStatus()).windowStatus, 'expired');
     await upload(uploadBody(secondId, 'expired-demo'));
     await drainDemoIncidentSms(db, provider);
     assert.equal((await demoRows()).length, 2);

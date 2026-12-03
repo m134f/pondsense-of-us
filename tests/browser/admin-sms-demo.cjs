@@ -9,6 +9,8 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 320, height: 860 }, serviceWorkers: 'block' });
     const posts = [];
     const now = Date.now();
+    let assignmentMatches = true;
+    let windowStatus = 'open';
     await page.route('**/api/**', async route => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
@@ -16,7 +18,8 @@ async function main() {
       if (path === '/api/admin/session') return route.fulfill({ json: { admin: { id: 1, role: 'admin' } } });
       if (path === '/api/admin/sms-demo/credits') return route.fulfill({ json: { balance: 2 } });
       if (path === '/api/admin/sms-demo') return route.fulfill({ json: {
-        enabled: true, active: true, configured: true, storageReady: true, shared: true, productionReviewed: false,
+        enabled: true, active: assignmentMatches && windowStatus === 'open', configured: true, storageReady: true, shared: true, productionReviewed: false,
+        assignmentMatches, windowStatus,
         recipientEnding: '0001', scope: { deviceId: 7, fishpenId: 5, startsAt: now - 60000, endsAt: now + 60000 },
         latest: { kind: 'initial', parameters: 'ph,dissolvedOxygen', status: 'accepted', result: 'Handset delivery is not confirmed.' }
       } });
@@ -34,6 +37,15 @@ async function main() {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.equal(await page.getByRole('button', { name: /send (test|sms)/i }).count(), 0);
     }
+    assignmentMatches = false;
+    await page.reload();
+    await page.getByText('Not armed', { exact: true }).waitFor();
+    await page.getByText('The configured ESP32 is not assigned to this fishpen.', { exact: true }).waitFor();
+    assignmentMatches = true;
+    windowStatus = 'expired';
+    await page.reload();
+    await page.getByText('Not armed', { exact: true }).waitFor();
+    await page.getByText('The test window has ended.', { exact: true }).waitFor();
     assert.deepEqual(posts, ['/api/admin/sms-demo/credits']);
     console.log('Admin demo and credit status render on phone and desktop; there is no manual Send action.');
   } finally { await browser.close(); }

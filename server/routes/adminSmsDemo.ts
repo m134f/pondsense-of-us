@@ -20,6 +20,19 @@ export function adminSmsDemoRouter(db: Pool | null, shared: boolean, provider = 
       [demoSmsTables.state, demoSmsTables.incidents, demoSmsTables.notifications]
     );
     const storageReady = Number(schema.tablesFound) === 3;
+    const [[assignment]] = shared && demo ? await db!.execute<RowDataPacket[]>(
+      `SELECT 1 FROM hardware_assignments a
+       JOIN registered_hardware h ON h.id = a.hardware_id
+       JOIN sensor_devices d ON d.id = h.credential_device_id AND d.is_active = TRUE
+       JOIN sms_fishpens p ON p.id = a.fishpen_id AND p.owner_user_id = a.owner_user_id
+       JOIN owner_fishpen_assignments o ON o.owner_user_id = a.owner_user_id AND o.fishpen_id = p.id
+       JOIN users u ON u.id = o.owner_user_id AND u.role = 'farmer' AND u.account_status = 'ACTIVE'
+       WHERE a.active_fishpen_id = ? AND d.id = ? LIMIT 1`,
+      [demo.fishpenId, demo.deviceId]
+    ) : [[]];
+    const assignmentMatches = shared && demo ? Boolean(assignment) : null;
+    const now = Date.now();
+    const windowStatus = demo ? now < demo.startsAt ? 'upcoming' : smsDemoIsActive(demo, now) ? 'open' : 'expired' : null;
     const [recent] = storageReady && demo ? await db!.query<RowDataPacket[]>(
       `SELECT status, critical_keys AS parameters, provider_response AS result, kind
        FROM ${demoSmsTables.notifications} WHERE device_id = ? AND fishpen_id = ? AND recipient_phone = ?
@@ -28,7 +41,8 @@ export function adminSmsDemoRouter(db: Pool | null, shared: boolean, provider = 
     ) : [[]];
     res.json({
       enabled: env.IPROG_SMS_DEMO_ENABLED === 'true', configured: Boolean(token()), storageReady, shared, productionReviewed,
-      active: Boolean(shared && storageReady && demo && token() && !productionReviewed && smsDemoIsActive(demo)),
+      active: Boolean(assignmentMatches && storageReady && token() && !productionReviewed && windowStatus === 'open'),
+      assignmentMatches, windowStatus,
       recipientEnding: approvedDemoNumber(env)?.slice(-4) ?? null,
       scope: demo ? { deviceId: demo.deviceId, fishpenId: demo.fishpenId, startsAt: demo.startsAt, endsAt: demo.endsAt } : null,
       latest: recent[0] ?? null

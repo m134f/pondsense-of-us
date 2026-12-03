@@ -1,5 +1,6 @@
 import type { WaterParams } from '../types';
 import { turbidityAlertCopy } from './turbidityAlert';
+import { parameterStatus } from './measurementStatus';
 
 export const parameters = ['ph', 'temperature', 'dissolvedOxygen', 'turbidity'] as const;
 export type Parameter = typeof parameters[number];
@@ -37,8 +38,7 @@ export function recommend(measurements: Measurements, ranges: Thresholds, now = 
       return { ...result, range: [0, 1000], state: 'not-assessed', rule: 'turbidity-approval-pending-v1' };
     }
     const [min, max] = ranges[parameter];
-    const critical = (parameter === 'ph' && (value < 6 || value > 9)) ||
-      (parameter === 'dissolvedOxygen' && value < 3);
+    const critical = parameterStatus(parameter, value) === 'critical';
     if (critical) return { ...result, state: 'critical', priority: 'URGENT', rule: `${parameter}-critical-v1` };
     if (value < min || value > max) return { ...result, state: 'warning', priority: 'ACTION NEEDED', rule: 'outside-configured-range-v1' };
     return { ...result, state: 'safe', priority: 'NORMAL', rule: 'within-configured-range-v1' };

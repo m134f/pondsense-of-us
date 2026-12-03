@@ -5,6 +5,8 @@ import { AdminLoad, adminTime, useAdminResource } from './AdminControls';
 type Demo = {
   enabled: boolean; configured: boolean; storageReady: boolean; shared: boolean; productionReviewed: boolean;
   active: boolean; recipientEnding: string | null;
+  assignmentMatches?: boolean | null;
+  windowStatus?: 'upcoming' | 'open' | 'expired' | null;
   scope: { deviceId: number; fishpenId: number; startsAt: number; endsAt: number } | null;
   latest: { status: string; parameters: string; result: string | null; kind: string } | null;
 };
@@ -43,12 +45,17 @@ export function AdminSmsDemo() {
       </dl>
       {!data.storageReady && <p role="status" className="admin-notice" data-tone="warning">Demo storage is not ready.</p>}
       {!data.shared && <p role="status" className="admin-notice" data-tone="warning">Shared ESP32 uploads are disabled.</p>}
+      {data.assignmentMatches === false && <p role="status" className="admin-notice" data-tone="warning">The configured ESP32 is not assigned to this fishpen.</p>}
+      {data.windowStatus === 'upcoming' && <p role="status" className="admin-notice">The test window has not started.</p>}
+      {data.windowStatus === 'expired' && <p role="status" className="admin-notice">The test window has ended.</p>}
       <button type="button" className="soft-button" disabled={checking || !data.configured} onClick={() => void checkCredits()}>Check iProg credits</button>
       {error && <p role="alert" className="admin-notice" data-tone="warning">{error}</p>}
       <div role="status">
         <h2>Latest demo notification</h2>
         {data.latest ? <><p>{data.latest.kind} · {data.latest.parameters} · {data.latest.status}</p>
-          {data.latest.result && <p className="admin-muted">{data.latest.result}</p>}</> : <p className="admin-muted">No notification in this window.</p>}
+          {data.latest.result && <p className="admin-muted">{data.latest.result}</p>}</> : <p className="admin-muted">
+          {data.active ? 'Waiting for two fresh Critical pH or dissolved oxygen readings in a row.' : 'No notification in this window.'}
+        </p>}
       </div>
     </>}
   </section>;
