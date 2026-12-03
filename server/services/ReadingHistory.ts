@@ -9,7 +9,7 @@ export function readingHistoryBounds(from: unknown, to: unknown) {
   return [new Date(`${from}T00:00:00+08:00`), new Date(`${shiftHistoryDay(to, 1)}T00:00:00+08:00`)] as const;
 }
 
-export async function loadReadingHistory(db: Pick<Pool, 'execute'>, owner: number, bounds?: NonNullable<ReturnType<typeof readingHistoryBounds>>) {
+export async function loadReadingHistory(db: Pick<Pool, 'execute'>, owner: number, bounds?: NonNullable<ReturnType<typeof readingHistoryBounds>>, source: 'all' | 'offline' = 'all') {
   const range = (column: string) => bounds ? ` AND ${column} >= ? AND ${column} < ?` : '';
   const dates = bounds ?? [];
   const sensorTime = 'COALESCE(t.sampled_at, t.recorded_at)';
@@ -18,7 +18,17 @@ export async function loadReadingHistory(db: Pick<Pool, 'execute'>, owner: numbe
   const sensorRange = bounds ? ` AND (
     (t.assignment_id IS NOT NULL${range(sensorTime)}) OR (t.assignment_id IS NULL${range(sensorTime)})
   )` : '';
-  const [rows] = await db.execute<RowDataPacket[]>(
+  const sensorQuery = (offline: boolean) => `SELECT CONCAT('sensor-', t.id) AS id, 'sensor' AS input_mode, ${sensorTime} AS recorded_at, ph,
+        temperature_c AS temperature, dissolved_oxygen, turbidity_ntu AS turbidity,
+        t.turbidity_voltage, t.turbidity_raw, NULL AS best_fish, NULL AS best_score, t.fishpen_id, a.fishpen_name,
+        DATE_FORMAT(t.synced_at, '%Y-%m-%dT%H:%i:%sZ') AS synced_at,
+        CASE WHEN t.assignment_id IS NOT NULL THEN DATE_FORMAT(${sensorTime}, '%Y-%m-%dT%H:%i:%s.%fZ') END AS recorded_utc
+        FROM sensor_telemetry t LEFT JOIN hardware_assignments a ON a.id = t.assignment_id
+        WHERE t.owner_user_id = ? AND t.water_contact_confirmed = TRUE${sensorRange}
+          AND t.synced_at IS ${offline ? 'NOT NULL' : 'NULL'}
+        ORDER BY ${sensorTime} DESC, t.id DESC LIMIT 50`;
+  const sensorParams = [owner, ...utcDates, ...dates];
+  const [rows] = await db.execute<RowDataPacket[]>(source === 'offline' ? sensorQuery(true) :
     `SELECT * FROM (
        (SELECT CAST(id AS CHAR) AS id, input_mode, recorded_at, ph, temperature,
         dissolved_oxygen, turbidity, NULL AS turbidity_voltage, NULL AS turbidity_raw,
@@ -27,16 +37,11 @@ export async function loadReadingHistory(db: Pick<Pool, 'execute'>, owner: numbe
         NULL AS synced_at, NULL AS recorded_utc
         FROM water_readings WHERE user_id = ?${range('recorded_at')} ORDER BY recorded_at DESC, id DESC LIMIT 50)
        UNION ALL
-       (SELECT CONCAT('sensor-', t.id) AS id, 'sensor' AS input_mode, ${sensorTime} AS recorded_at, ph,
-        temperature_c AS temperature, dissolved_oxygen, turbidity_ntu AS turbidity,
-        t.turbidity_voltage, t.turbidity_raw, NULL AS best_fish, NULL AS best_score, t.fishpen_id, a.fishpen_name,
-        DATE_FORMAT(t.synced_at, '%Y-%m-%dT%H:%i:%sZ') AS synced_at,
-        CASE WHEN t.assignment_id IS NOT NULL THEN DATE_FORMAT(${sensorTime}, '%Y-%m-%dT%H:%i:%s.%fZ') END AS recorded_utc
-        FROM sensor_telemetry t LEFT JOIN hardware_assignments a ON a.id = t.assignment_id
-        WHERE t.owner_user_id = ? AND t.water_contact_confirmed = TRUE${sensorRange}
-        ORDER BY ${sensorTime} DESC, t.id DESC LIMIT 50)
-     ) AS history ORDER BY recorded_at DESC, id DESC LIMIT 100`,
-    [owner, ...dates, owner, ...utcDates, ...dates]
+       (${sensorQuery(false)})
+       UNION ALL
+       (${sensorQuery(true)})
+     ) AS history ORDER BY recorded_at DESC, id DESC`,
+    source === 'offline' ? sensorParams : [owner, ...dates, ...sensorParams, ...sensorParams]
   );
   return rows.map((row): SessionRecord => {
     const storedTime = row.recorded_utc ?? row.recorded_at;

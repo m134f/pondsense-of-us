@@ -207,6 +207,7 @@ body:has(.farmer-drawer[open]) { overflow: hidden; }
 .history-counts > span { min-width: 0; border: 1px solid var(--farmer-border); border-radius: 6px; }
 .history-source { display: inline-block; border-radius: 4px; padding: 2px 6px; background: #edf3f5; color: #344955; font-size: .8125rem; font-weight: 600; }
 .history-source[data-source='manual'] { background: #e5f4ee; color: #095b4d; }
+.history-source[data-source='offline'] { background: #e6f0fa; color: #254d76; }
 .harvest-entry label > :is(input:not([type='checkbox']), select, textarea) { font-weight: 400; }
 .harvest-entry .harvest-optional summary { color: #095b4d; }
 .farmer-account-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 18px; align-items: start; }

@@ -407,7 +407,9 @@ app.get("/api/readings", async (req, res) => {
   if (!auth || !pool) return res.status(401).json({ message: "Login required." });
   const bounds = readingHistoryBounds(req.query.from, req.query.to);
   if (bounds === null) return res.status(400).json({ message: 'Choose a valid start and end date.' });
-  res.json({ sessions: await loadReadingHistory(pool, auth.sub, bounds) });
+  const source = req.query.source ?? 'all';
+  if (source !== 'all' && source !== 'offline') return res.status(400).json({ message: 'Choose a valid reading source.' });
+  res.json({ sessions: await loadReadingHistory(pool, auth.sub, bounds, source) });
 });
 
 app.post("/api/logout", (req, res) => revokeSession(req, res));

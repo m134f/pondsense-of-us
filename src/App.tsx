@@ -630,6 +630,27 @@ async function apiJson<T>(url: string, options: RequestInit = {}): Promise<{ dat
   }
 }
 
+function watchSessionHistory(url: string, poll: boolean, update: (rows: SessionRecord[] | null) => void) {
+  let inFlight: AbortController | undefined;
+  const fetchHistory = () => {
+    if (inFlight) return;
+    const request = new AbortController();
+    inFlight = request;
+    void apiJson<{ sessions: SessionRecord[] }>(url, { signal: request.signal }).then(({ data }) => {
+      if (!request.signal.aborted) update(Array.isArray(data?.sessions) ? data.sessions : null);
+    }).finally(() => { inFlight = undefined; });
+  };
+  const refreshIfVisible = () => { if (!document.hidden) fetchHistory(); };
+  fetchHistory();
+  const timer = poll ? window.setInterval(refreshIfVisible, 10000) : undefined;
+  if (poll) window.addEventListener('online', refreshIfVisible);
+  return () => {
+    inFlight?.abort();
+    window.clearInterval(timer);
+    if (poll) window.removeEventListener('online', refreshIfVisible);
+  };
+}
+
 export default function App() {
   const savedUser = storage.currentUser();
   const [lang, setLangState] = useState<Lang>(storage.language());
@@ -707,26 +728,15 @@ export default function App() {
   }, [params]);
 
   useEffect(() => {
-    let active = true;
-    const cachedSessions = storage.sessions(currentUser);
-    setSessions(cachedSessions);
+    setSessions(storage.sessions(currentUser));
     setHistoryState('loading');
-
-    if (!currentUser) return () => {
-      active = false;
-    };
-
-    apiJson<{ sessions: SessionRecord[] }>("/api/readings").then((result) => {
-      if (!active) return;
-      if (!result.data?.sessions) { setHistoryState('error'); return; }
+    if (!currentUser) return;
+    return watchSessionHistory('/api/readings', path === '/history', rows => {
+      if (!rows) { setHistoryState('error'); return; }
       setHistoryState('ready');
-      setSessions(result.data.sessions);
-      storage.saveSessions(result.data.sessions, currentUser);
+      setSessions(rows);
+      storage.saveSessions(rows, currentUser);
     });
-
-    return () => {
-      active = false;
-    };
   }, [currentUser?.id, currentUser?.phone, path, historyAttempt]);
 
   useEffect(() => {
@@ -2244,19 +2254,18 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
   const [rangeAttempt, retryRange] = useState(0);
   const [rangeResult, setRangeResult] = useState<{ key: string; sessions: SessionRecord[] | null } | null>(null);
   const range = resolveHistoryRange(period, today, custom);
-  const rangeQuery = range ? new URLSearchParams(range).toString() : '';
+  const queryParams = new URLSearchParams(range ?? undefined);
+  if (sourceFilter === 'offline' && (range || period === 'all')) queryParams.set('source', 'offline');
+  const rangeQuery = queryParams.toString();
   const rangeKey = rangeQuery ? `${rangeQuery}:${rangeAttempt}` : '';
   const selectedResult = rangeKey && rangeResult?.key === rangeKey ? rangeResult : null;
   const rangeLoading = !!rangeKey && !selectedResult;
   const rangeError = !!selectedResult && !selectedResult.sessions;
   useEffect(() => {
     if (!rangeQuery) return;
-    const controller = new AbortController();
-    void apiJson<{ sessions: SessionRecord[] }>(`/api/readings?${rangeQuery}`, { signal: controller.signal })
-      .then(result => {
-        if (!controller.signal.aborted) setRangeResult({ key: rangeKey, sessions: result.data?.sessions ?? null });
-      });
-    return () => controller.abort();
+    return watchSessionHistory(`/api/readings?${rangeQuery}`, true, rows => {
+      setRangeResult(previous => rows || previous?.key !== rangeKey ? { key: rangeKey, sessions: rows } : previous);
+    });
   }, [rangeQuery, rangeKey]);
   const [record, setRecord] = useState<SessionRecord | null>(null);
   const detailDialog = useRef<HTMLDialogElement>(null);
@@ -2265,21 +2274,23 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
   const recordStatus = (status: AlertLevel | 'partial') => status === 'partial' ? (tl ? 'Bahagya' : 'Partial') : shortStatusText(status, lang);
   const sourceLabel = (row: SessionRecord) => row.syncedAt ? (tl ? 'Offline - Na-sync' : 'Offline - Synced')
     : row.inputMode === 'manual' ? (tl ? 'Manu-manong pagsusuri' : 'Manual Analysis') : row.inputMode === 'sensor' ? (tl ? 'Tala ng sensor' : 'Sensor Reading') : (tl ? 'Di-tiyak ang pinagmulan' : 'Unknown source');
-  const sourceBadge = (row: SessionRecord) => <span className="history-source" data-source={row.inputMode}>{sourceLabel(row)}</span>;
+  const sourceBadge = (row: SessionRecord) => <span className="history-source" data-source={row.syncedAt ? 'offline' : row.inputMode}>{sourceLabel(row)}</span>;
   const partialLabel = tl ? 'Bahagyang pagsusuri · sinukat lamang' : 'Partial assessment · measured values only';
   const scopeLabel = (row: SessionRecord) => row.inputMode === 'manual'
     ? (tl ? 'Paunang pagsusuri · sinukat lamang' : 'Preliminary assessment · measured values only')
     : isPartialSession(row) ? partialLabel : null;
   const historyBadgeText = (row: SessionRecord, status: AlertLevel | 'partial') =>
     row.inputMode === 'manual' && status === 'safe' ? (tl ? 'Pasok sa saklaw ang mga nasukat' : 'Measured values in range') : recordStatus(status);
-  const periodSessions = !range ? period === 'all' ? sessions : [] : (selectedResult?.sessions ?? []).filter(row => {
+  const rowsForQuery = rangeKey ? selectedResult?.sessions ?? [] : sessions;
+  const periodSessions = !range ? period === 'all' ? rowsForQuery : [] : rowsForQuery.filter(row => {
     const day = historyRecordDay(row);
     return day !== null && day >= range.from && day <= range.to;
   });
   const filteredSessions = periodSessions.filter((row) => {
     const status = historyStatus(row);
     const haystack = `${row.timestamp} ${historyRecordDay(row) ?? ''} ${historyFishDisplay(row, fishDb, lang).fish} ${status} ${sourceLabel(row)}`.toLowerCase();
-    return haystack.includes(query.trim().toLowerCase()) && (sourceFilter === 'all' || row.inputMode === sourceFilter) && (statusFilter === 'all' || statusFilter === 'partial' && isPartialSession(row) || status === statusFilter);
+    const sourceMatches = sourceFilter === 'offline' ? !!row.syncedAt : sourceFilter === 'all' || row.inputMode === sourceFilter;
+    return haystack.includes(query.trim().toLowerCase()) && sourceMatches && (statusFilter === 'all' || statusFilter === 'partial' && isPartialSession(row) || status === statusFilter);
   });
   const counts = filteredSessions.reduce(
     (acc, row) => {
@@ -2289,14 +2300,19 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
     { safe: 0, warning: 0, critical: 0, partial: 0 }
   );
   const invalidRange = period === 'custom' && !!custom.from && !!custom.to && !range;
-  const hasResult = period === 'all' ? sessions.length > 0 || requestState === 'ready' : !!selectedResult?.sessions;
-  const noResults = period !== 'all' || sessions.length ? (tl ? 'Walang tumugmang tala sa mga filter.' : 'No records match your filters.') : text.noHistory;
+  const hasResult = rangeKey ? !!selectedResult?.sessions : period === 'all' && (sessions.length > 0 || requestState === 'ready');
+  const noResults = sourceFilter === 'offline' && !periodSessions.length
+    ? (tl ? 'Wala pang na-sync na offline na tala sa saklaw na ito.' : 'No offline-synced readings in this date range.')
+    : period !== 'all' || sessions.length ? (tl ? 'Walang tumugmang tala sa mga filter.' : 'No records match your filters.') : text.noHistory;
   const filterClass = 'min-h-11 min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-800';
   return (
     <main className="space-y-5">
-      <header><h1>{text.history}</h1><p className="mt-1 text-slate-600">{lang === 'tl' ? 'Mga sukat ng tubig at resulta ng pagsusuri.' : 'Water measurements and analysis results.'}</p></header>
-      {(period === 'all' && requestState === 'loading' || rangeLoading) && <p role="status" className="text-sm text-slate-600">{tl ? 'Kinukuha ang mga tala...' : 'Loading sessions...'}</p>}
-      {period === 'all' && requestState === 'error' && <div role="alert" className="farmer-alert farmer-alert-error"><p>{tl ? 'Hindi makuha ang pinakabagong mga tala.' : 'Could not refresh session history.'} {sessions.length > 0 && (tl ? 'Ipinapakita ang dating nakuha sa device.' : 'Showing the available saved readings.')}</p><button className="soft-button" onClick={onRetry}>{tl ? 'Subukan muli' : 'Try again'}</button></div>}
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div><h1>{text.history}</h1><p className="mt-1 text-slate-600">{tl ? 'Mga sukat ng tubig at resulta ng pagsusuri.' : 'Water measurements and analysis results.'}</p></div>
+        <button type="button" className="soft-button" aria-label={tl ? 'I-refresh ang mga tala' : 'Refresh history'} title={tl ? 'I-refresh ang mga tala' : 'Refresh history'} onClick={() => rangeKey ? retryRange(n => n + 1) : onRetry()}><RefreshCw size={17} aria-hidden="true" /></button>
+      </header>
+      {(!rangeKey && period === 'all' && requestState === 'loading' || rangeLoading) && <p role="status" className="text-sm text-slate-600">{tl ? 'Kinukuha ang mga tala...' : 'Loading sessions...'}</p>}
+      {!rangeKey && period === 'all' && requestState === 'error' && <div role="alert" className="farmer-alert farmer-alert-error"><p>{tl ? 'Hindi makuha ang pinakabagong mga tala.' : 'Could not refresh session history.'} {sessions.length > 0 && (tl ? 'Ipinapakita ang dating nakuha sa device.' : 'Showing the available saved readings.')}</p><button className="soft-button" onClick={onRetry}>{tl ? 'Subukan muli' : 'Try again'}</button></div>}
       {rangeError && <div role="alert" className="farmer-alert farmer-alert-error"><p>{tl ? 'Hindi makuha ang mga tala para sa napiling petsa.' : 'Could not load records for the selected dates.'}</p><button className="soft-button" onClick={() => retryRange(n => n + 1)}>{tl ? 'Subukan muli' : 'Try again'}</button></div>}
       <section>
         {hasResult && <div className="history-counts">
@@ -2334,6 +2350,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
               <option value="all">{tl ? 'Lahat ng pinagmulan' : 'All sources'}</option>
               <option value="manual">{tl ? 'Manu-manong pagsusuri' : 'Manual tests'}</option>
               <option value="sensor">{tl ? 'Mga tala ng sensor' : 'Sensor readings'}</option>
+              <option value="offline">{tl ? 'Offline - Na-sync' : 'Offline - Synced'}</option>
             </select>
             <select className={filterClass} aria-label={tl ? 'Saklaw ng petsa (PHT)' : 'Date range (PHT)'} value={period} onChange={e => setPeriod(e.target.value as HistoryPeriod)}>
               <option value="all">{tl ? 'Lahat ng petsa' : 'All dates'}</option>
@@ -2415,6 +2432,7 @@ function HistoryPage({ sessions, today, requestState, onRetry, onExport, text, l
           <dl className="my-4 grid grid-cols-2 gap-3">{historyMeasurements(record, tl).map(([label, value]) => <div key={label}><dt className="text-sm text-slate-600">{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}</dl>
           <div className="flex flex-wrap items-center gap-2">{sourceBadge(record)}<span className={measurementBadge(historyStatus(record))}>
             {record.inputMode === 'manual' && historyStatus(record) === 'safe' ? historyBadgeText(record, 'safe') : statusText(historyStatus(record), lang)}</span></div>
+          {record.syncedAt && <p className="mt-2 text-sm text-slate-600">{tl ? 'Na-sync noong' : 'Synced at'}: {historyTimestamp(new Date(record.syncedAt))} (PHT)</p>}
           {scopeLabel(record) && <p className="mt-2 text-sm text-slate-600">{scopeLabel(record)}</p>}
           {historySensorTurbidity(record) !== null && <p className="mt-2 text-sm text-slate-600">{approximateTurbidityNote(tl)}</p>}
           {record.inputMode === 'manual' && record.dissolvedOxygen == null && record.turbidity == null &&

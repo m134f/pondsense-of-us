@@ -26,12 +26,18 @@ async function main() {
     const old = reading('3', '2026-09-03T04:00:00Z', '2026-09-03', '9/3/2026, 12:00:00 PM', 'manual', 7.3);
     const recent = [today, previous, estimate, rawOnly, full, legacy];
     const requests = [];
+    const synced = { ...previous, id: 'sensor-80', timestamp: '11/27/2026, 11:58:00 PM',
+      recordedAt: '2026-11-27T15:58:00Z', syncedAt: '2026-11-27T16:04:00Z' };
+    let offlineUploaded = false;
     let failFirstOldRequest = true;
     await page.route('**/api/**', route => {
       const url = new URL(route.request().url());
       if (url.pathname === '/api/readings') {
         const from = url.searchParams.get('from'), to = url.searchParams.get('to');
-        if (!from) return route.fulfill({ json: { sessions: recent } });
+        if (url.searchParams.get('source') === 'offline') {
+          return route.fulfill({ json: { sessions: offlineUploaded && (!from || from <= synced.day && synced.day <= to) ? [synced] : [] } });
+        }
+        if (!from) return route.fulfill({ json: { sessions: offlineUploaded ? [...recent, synced] : recent } });
         requests.push([from, to]);
         if (from === old.day && failFirstOldRequest) {
           failFirstOldRequest = false;
@@ -118,6 +124,26 @@ async function main() {
     const csvRow = allCsv.split('\n').find(line => line.includes(rawOnly.timestamp));
     assert.match(csvRow, /"","","","[^\r\n]*,"60\.65 NTU · Warning · Sensor estimate"$/);
     assert.doesNotMatch(allCsv, /ammonia|no calibrated|NTU not verified|989\.55|Legacy fish/i);
+    await page.getByLabel('Filter by source').selectOption('offline');
+    await status('No offline-synced readings in this date range.');
+    offlineUploaded = true;
+    await page.getByText('1 of 1 records shown', { exact: true }).waitFor({ timeout: 15000 });
+    const offlineCard = page.getByRole('article').filter({ hasText: 'Offline - Synced' });
+    await offlineCard.getByRole('heading', { name: synced.timestamp, exact: true }).waitFor();
+    await offlineCard.getByRole('button', { name: 'View record' }).click();
+    await detail.getByText(/Synced at: .*\(PHT\)/).waitFor();
+    await detail.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Refresh history' }).click();
+    await offlineCard.waitFor();
+    await period.selectOption('today');
+    await status('No offline-synced readings in this date range.');
+    await period.selectOption('week');
+    await offlineCard.waitFor();
+    await period.selectOption('all');
+    await page.getByLabel('Filter by source').selectOption('all');
+    await status('7 of 7 records shown');
+    await offlineCard.waitFor();
+    console.log('Offline-only history, separate time labels, and in-place refresh passed.');
     console.log('History date presets, old custom dates, failed-range retry, Philippine midnight, combined filters, filtered CSV, and mobile layout passed.');
   } finally { await browser.close(); }
 }
