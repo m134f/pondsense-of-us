@@ -35,14 +35,15 @@ export function recipients(pen: { owner_phone: unknown; owner_enabled: unknown; 
   return result;
 }
 
-type IncidentContacts = { owner_phone: unknown; owner_alert_phone?: unknown; caretaker_phone: unknown; caretaker_enabled: unknown };
+type IncidentContacts = { owner_phone: unknown; owner_alert_phone?: unknown };
 
-export function effectiveOwnerAlertPhone(pen: Pick<IncidentContacts, 'owner_phone' | 'owner_alert_phone'>) {
+export function effectiveOwnerAlertPhone(pen: IncidentContacts) {
   return philippinePhone(pen.owner_alert_phone ?? pen.owner_phone);
 }
 
 export function incidentRecipients(pen: IncidentContacts) {
-  return recipients({ ...pen, owner_phone: effectiveOwnerAlertPhone(pen), owner_enabled: true });
+  const phone = effectiveOwnerAlertPhone(pen);
+  return phone ? [{ type: 'owner' as const, phone }] : [];
 }
 
 // Review is an explicit deployment gate, not a claim that software validates science.

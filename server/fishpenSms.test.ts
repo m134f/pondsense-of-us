@@ -23,11 +23,11 @@ test('settings validation rejects invalid numbers, switches, devices and names',
   assert.equal(validateSmsSettings(body).caretakerPhone, null);
   for (const change of [{ caretakerPhone: '123' }, { caretakerEnabled: true }, { ownerEnabled: 'false' }, { name: '\n' }, { deviceId: -1 }]) assert.throws(() => validateSmsSettings({ ...body, ...change }));
 });
-test('critical alerts use the separate owner number, normalize duplicates and do not route an invalid override to the login phone', () => {
+test('Critical alerts use only the assigned owner number and never fall back to a caretaker', () => {
   const pen = { owner_phone: '09111111111', caretaker_phone: '0913 333 3333', caretaker_enabled: true };
-  assert.deepEqual(incidentRecipients({ ...pen, owner_alert_phone: null }).map(contact => contact.phone), ['+639111111111', '+639133333333']);
+  assert.deepEqual(incidentRecipients({ ...pen, owner_alert_phone: null }), [{ type: 'owner', phone: '+639111111111' }]);
   assert.deepEqual(incidentRecipients({ ...pen, owner_alert_phone: '639133333333' }), [{ type: 'owner', phone: '+639133333333' }]);
-  assert.deepEqual(incidentRecipients({ ...pen, owner_alert_phone: 'invalid' }), [{ type: 'caretaker', phone: '+639133333333' }]);
+  assert.deepEqual(incidentRecipients({ ...pen, owner_alert_phone: 'invalid' }), []);
 });
 test('only recent verified data produces an alert signature', () => {
   const now = Date.now();

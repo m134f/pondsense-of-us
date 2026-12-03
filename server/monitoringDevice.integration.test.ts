@@ -70,6 +70,7 @@ test('Monitoring Device transfers atomically and keeps readings and SMS incident
     };
     const a = await farmer('Farmer A', '+639144444444', 'Pen A');
     const b = await farmer('Farmer B', '+639155555555', 'Pen B');
+    await db.execute("UPDATE sms_fishpens SET caretaker_phone = '+639133333333', caretaker_enabled = TRUE WHERE id = ?", [b.fishpenId]);
     const queue: Promise<void>[] = [];
     const app = express().use(express.json()).use('/api', adminSmsDemoRouter(db, true)).use('/api', sharedHardwareRouter(db, true, body => ({
       error: null, values: { rawValue: 1100, voltage: 1.628, ntu: 110, temperatureC: 28, ph: typeof body.ph === 'number' ? body.ph : null }

@@ -44,8 +44,7 @@ export function fishpenSmsRouter(db: Pool | null) {
       const contact = pen ? adminContact(pen) : null;
       const enabled = pen ? incidentRecipients(pen as Parameters<typeof incidentRecipients>[0]) : [];
       res.set('Cache-Control', 'private, no-store').json({ fishpens: contact ? [{ id: contact.id, name: contact.name,
-        owner_enabled: enabled.some(r => r.type === 'owner'), caretaker_phone: maskedPhone(contact.caretakerPhone),
-        caretaker_enabled: enabled.some(r => r.type === 'caretaker') }] : [],
+        owner_enabled: enabled.length > 0, caretaker_phone: maskedPhone(contact.caretakerPhone), caretaker_enabled: false }] : [],
         ownerPhone: maskedPhone(contact?.ownerPhone ?? null), configured: isSmsConfigured(), policy: waterSmsPolicy() });
     } catch { res.status(503).json({ message: 'Unable to load SMS settings.' }); }
   });
@@ -66,10 +65,11 @@ export function fishpenSmsRouter(db: Pool | null) {
     if (!isTrustedJsonRequest(req)) return res.status(403).json({ message: 'Untrusted request origin.' });
     const owner = Number(req.params.ownerId);
     const { fishpenId, ownerAlertPhone, caretakerPhone, caretakerEnabled, consentConfirmed } = req.body || {};
+    const hasCaretakerInput = caretakerPhone !== undefined || caretakerEnabled !== undefined || consentConfirmed !== undefined;
     const validInput = (value: unknown): value is string | null => value === null || (typeof value === 'string' && value.length <= 25);
     if (!Number.isSafeInteger(owner) || owner <= 0 || !Number.isSafeInteger(fishpenId) || fishpenId <= 0 ||
-      typeof caretakerEnabled !== 'boolean' || typeof consentConfirmed !== 'boolean' ||
-      !validInput(ownerAlertPhone) || !validInput(caretakerPhone)) {
+      !validInput(ownerAlertPhone) || (hasCaretakerInput &&
+        (typeof caretakerEnabled !== 'boolean' || typeof consentConfirmed !== 'boolean' || !validInput(caretakerPhone)))) {
       return res.status(400).json({ message: 'Invalid SMS recipient settings.' });
     }
     const entered = caretakerPhone?.trim();
@@ -86,6 +86,15 @@ export function fishpenSmsRouter(db: Pool | null) {
         await connection.rollback(); return res.status(409).json({ message: 'The assigned fishpen has changed. Reload farmer details and try again.' });
       }
       const updatedPen = { ...pen, owner_alert_phone: ownerOverride };
+      if (!hasCaretakerInput) {
+        if (ownerOverride !== pen.owner_alert_phone) {
+          await connection.execute('UPDATE sms_fishpens SET owner_alert_phone = ? WHERE id = ? AND owner_user_id = ?', [ownerOverride, fishpenId, owner]);
+          await connection.execute('INSERT INTO admin_audit_logs (admin_id, action, details) VALUES (?, ?, ?)',
+            [req.auth!.sub, 'owner_sms_recipients_updated', JSON.stringify({ ownerId: owner, fishpenId, ownerRecipientChanged: true })]);
+        }
+        await connection.commit();
+        return res.set('Cache-Control', 'private, no-store').json({ fishpen: adminContact(updatedPen) });
+      }
       const duplicate = !!phone && phone === effectiveOwnerAlertPhone({ owner_phone: pen.owner_phone, owner_alert_phone: ownerOverride });
       const enabled = caretakerEnabled && !duplicate;
       if (enabled && !consentConfirmed && (!pen.caretaker_enabled || phone !== philippinePhone(pen.caretaker_phone))) {

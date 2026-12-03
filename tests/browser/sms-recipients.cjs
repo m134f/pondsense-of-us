@@ -65,19 +65,11 @@ async function main() {
       const disclosure = dialog.getByText('SMS recipients', { exact: true });
       await disclosure.focus();
       await page.keyboard.press('Enter');
-      const phone = dialog.getByLabel('Caretaker mobile number (optional)');
-      await phone.fill('0911-111-1111');
-      await dialog.getByText(/no separate caretaker alert/i).waitFor();
-      const enable = dialog.getByRole('checkbox', { name: /send confirmed critical/i });
-      assert.equal(await enable.isDisabled(), true);
-      await dialog.getByLabel('Owner SMS number (optional)').fill('0914 444 4444');
-      await phone.fill('639144444444');
-      assert.equal(await enable.isDisabled(), true);
-      await phone.fill('09987654321');
-      await enable.check();
+      await dialog.getByLabel('Owner SMS number (optional)').waitFor();
+      assert.equal(await dialog.getByLabel('Caretaker mobile number (optional)').count(), 0);
       const save = dialog.getByRole('button', { name: 'Save SMS recipients' });
       assert.equal(await save.isDisabled(), true);
-      await dialog.getByRole('checkbox', { name: /the caretaker agreed/i }).check();
+      await dialog.getByLabel('Owner SMS number (optional)').fill('0914 444 4444');
       await save.click();
       const confirmation = page.getByRole('dialog', { name: 'Save SMS recipients for Fixture Pen?', exact: true });
       await confirmation.getByText(/ending in 4444/).waitFor();
@@ -93,11 +85,11 @@ async function main() {
 
       await page.goto(new URL('/profile/device-sms', base).href);
       const sms = page.getByRole('region', { name: 'SMS Notifications' });
-      await sms.getByText('**** 4321 (Enabled)', { exact: true }).waitFor();
       await sms.getByText('**** 4444 (Enabled)', { exact: true }).waitFor();
+      assert.equal(await sms.getByText('Caretaker', { exact: true }).count(), 0);
       await page.getByText('Fishpen operator', { exact: true }).waitFor();
       await sms.getByText(reviewed ? 'Unavailable' : 'Pending review', { exact: true }).waitFor();
-      if (!reviewed) await sms.getByText(/Enabled recipients are saved but will not receive these alerts yet\./).waitFor();
+      if (!reviewed) await sms.getByText('Automatic water alerts are off until the alert rules are reviewed.', { exact: true }).waitFor();
       assert.ok(!(await sms.textContent()).includes(fishpen.ownerPhone));
       assert.ok(!(await sms.textContent()).includes(fishpen.caretakerPhone));
       assert.equal(await sms.locator('input, button').count(), 0);
@@ -137,7 +129,7 @@ async function main() {
     await page.getByRole('alert').filter({ hasText: 'Temporary password is incorrect.' }).waitFor();
     await page.getByRole('button', { name: 'Save new password' }).click();
     await page.waitForURL('**/dashboard');
-    assert.deepEqual(writes, [1440, 320].map(() => [smsPath, { fishpenId: assignment.id, ownerAlertPhone: '0914 444 4444', caretakerPhone: '09987654321', caretakerEnabled: true, consentConfirmed: true }]));
+    assert.deepEqual(writes, [1440, 320].map(() => [smsPath, { fishpenId: assignment.id, ownerAlertPhone: '0914 444 4444' }]));
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
     assert.equal(passwordAttempts, 2);

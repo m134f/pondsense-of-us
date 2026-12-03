@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
 import { apiJson } from '../lib/api';
 
-type Pen = { id: number; name: string; owner_enabled: boolean; caretaker_phone: string | null; caretaker_enabled: boolean };
+type Pen = { id: number; name: string; owner_enabled: boolean };
 type Settings = { fishpens: Pen[]; ownerPhone: string | null; configured: boolean; policy: { reviewed: boolean } };
 export const manualSmsPenKey = (owner: string | number) => `pondsense:manual-sms-fishpen:${owner}`;
 const maskedPhone = (phone: string) => `**** ${phone.slice(-4)}`;
@@ -41,12 +41,10 @@ export function FishpenSmsSettings({ ownerId, lang }: { ownerId: string | number
           <dd className={`rounded px-2 py-1 text-xs font-bold ${ready ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{automaticStatus}</dd>
         </dl>
         <p>{data.policy.reviewed
-          ? t('Only confirmed Critical sensor readings can trigger a text. Manual tests and warnings do not.', 'Kumpirmadong kritikal na sukat ng sensor lang ang puwedeng magpadala ng SMS. Hindi kasama ang manual test at babala.')
-          : t('Automatic water alerts are off until the alert rules are reviewed. Enabled recipients are saved but will not receive these alerts yet.',
-            'Naka-off muna ang awtomatikong SMS habang sinusuri ang mga tuntunin sa alert. Naka-save ang mga tatanggap pero hindi pa sila makatatanggap ng mga alert na ito.')}</p>
+          ? t('Only the currently assigned farmer receives confirmed Critical sensor alerts.', 'Ang kasalukuyang nakatalagang fishpen operator lang ang tatanggap ng kumpirmadong kritikal na alert.')
+          : t('Automatic water alerts are off until the alert rules are reviewed.', 'Naka-off muna ang awtomatikong SMS habang sinusuri ang mga tuntunin sa alert.')}</p>
         {pen ? <dl className="grid gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2">
           <div><dt>{t('Fishpen owner', 'May-ari ng fishpen')}</dt><dd className="mt-1 font-semibold text-slate-900">{status(data.ownerPhone, pen.owner_enabled)}</dd></div>
-          <div><dt>{t('Caretaker', 'Tagapag-alaga')}</dt><dd className="mt-1 font-semibold text-slate-900">{status(pen.caretaker_phone, pen.caretaker_enabled)}</dd></div>
         </dl> : <p>{t('No fishpen is assigned yet.', 'Wala pang nakatalagang fishpen.')}</p>}
         <p>{t('Contact the administrator to update SMS recipients.', 'Makipag-ugnayan sa admin para baguhin ang mga tatanggap ng SMS.')}</p>
       </>}
