@@ -143,9 +143,9 @@ async function main() {
       await water.getByText(/^Analyzed sample:/).waitFor();
       const ring = comparison.getByRole('progressbar', { name: 'Match' });
       assert.equal(await ring.getAttribute('aria-valuenow'), '100');
-      await comparison.getByText(/2\/4 valid parameters/).waitFor();
+      await comparison.getByText('2/3 match inputs available', { exact: true }).waitFor();
       await comparison.getByText('22.50 NTU', { exact: true }).waitFor();
-      await comparison.getByText('Estimated NTU. Not scored.', { exact: true }).waitFor();
+      await comparison.getByText('Estimated NTU', { exact: true }).waitFor();
       await comparison.getByRole('heading', { name: 'Tied for Best Match' }).waitFor();
       assert.equal(await comparison.getByRole('img').count(), 2);
       const waterBox = await water.boundingBox();
@@ -171,7 +171,7 @@ async function main() {
     const translated = page.getByRole('region', { name: 'Suriin ang Tugma ng Isda' });
     await translated.getByRole('button', { name: 'Suriin Muli', exact: true }).waitFor();
     await translated.getByRole('heading', { name: 'Tabla ang Nanguna' }).waitFor();
-    await translated.getByText('Tantyang NTU. Hindi kasama sa score.', { exact: true }).waitFor();
+    await translated.getByText('Tantyang NTU', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'English', exact: true }).click();
     scenario = 'fish-refresh';
     await comparison.getByText('New sample available', { exact: true }).waitFor({ timeout: 12_000 });

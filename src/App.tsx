@@ -1391,7 +1391,8 @@ function FishSuitabilityPage({ telemetry, live, fish, rule, lang, onBackToHome }
   const best = highest && highest.matches.length > 0 ? highest : null;
   const tie = best && leaders.length > 1;
   const newSample = canAnalyze && current && analysis && current.id !== analysis.id && compareSensorSamples(current, analysis) > 0;
-  const missing = analysis?.data.missing.map(key => monitorLabels[key][lang]) ?? [];
+  const matchInputCount = suitabilityParameters.length - Number(analysis?.readings.turbidity === null);
+  const missing = analysis?.data.missing.filter(key => key !== 'turbidity').map(key => monitorLabels[key][lang]) ?? [];
   const matchLabel = tl ? 'Tugma' : 'Match';
 
   return <section className="fish-results" aria-labelledby="sensor-fish-heading">
@@ -1426,9 +1427,9 @@ function FishSuitabilityPage({ telemetry, live, fish, rule, lang, onBackToHome }
                 {value !== null ? <>
                   <strong>{value.toFixed(info.decimals)}{info.unit && <small>{info.unit}</small>}</strong>
                   {status && <span className="fish-reading-status" data-status={status}>
-                    <StatusIcon size={13} aria-hidden="true" />{shortStatusText(status, lang)}
+                    <StatusIcon size={13} aria-hidden="true" />{estimated ? (tl ? 'Paunang ' : 'Provisional ') : ''}{shortStatusText(status, lang)}
                   </span>}
-                  {estimated && <p className="fish-result-estimate">{tl ? 'Tantyang NTU. Hindi kasama sa score.' : 'Estimated NTU. Not scored.'}</p>}
+                  {estimated && <p className="fish-result-estimate">{tl ? 'Tantyang NTU' : 'Estimated NTU'}</p>}
                 </> : water && <span className="fish-result-estimate">{tl ? 'Walang valid na sukat' : 'No valid reading'}</span>}
               </dd>
             </div>;
@@ -1474,8 +1475,8 @@ function FishSuitabilityPage({ telemetry, live, fish, rule, lang, onBackToHome }
             <Info size={19} aria-hidden="true" />
             <div>
               <h3 id="fish-result-assessment-heading">{tl ? 'Paunang Pagtatasa' : 'Preliminary Assessment'}</h3>
-              <p><strong>{analysis.data.measured}/{suitabilityParameters.length} {tl ? 'valid na sukat' : 'valid parameters'}</strong>
-                {missing.length > 0 && ` · ${tl ? 'Hindi kasama sa score' : 'Not scored'}: ${missing.join(', ')}`}</p>
+              <p><strong>{analysis.data.measured}/{matchInputCount} {tl ? 'sukat para sa pagtutugma' : 'match inputs available'}</strong>
+                {missing.length > 0 && ` · ${tl ? 'Walang valid na sukat' : 'Missing valid readings'}: ${missing.join(', ')}`}</p>
               <p>{hasCritical ? (tl ? 'Hindi kinuwenta ang tugma dahil may kritikal na sukat.' : 'Matching is skipped when a measured parameter is Critical.')
                 : !best && !highest ? (tl ? 'Walang species na may sapat na saklaw para sa mga sukat na ito.' : 'No species with complete ranges for these readings.')
                   : !best ? (tl ? 'Walang sukat na pasok sa saklaw ng mga species.' : 'No valid readings fell within a species range.')

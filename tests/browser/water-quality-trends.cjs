@@ -132,10 +132,10 @@ async function main() {
     await goToFish();
     await analyze.click();
     await text(fish, 'Preliminary Assessment');
-    await text(fish, '2/4 valid parameters');
+    await text(fish, '2/3 match inputs available');
     await text(fish, '110.00 NTU');
-    await text(fish.locator('.fish-result-reading').filter({ hasText: 'Turbidity' }), 'Critical');
-    await text(fish, 'Estimated NTU. Not scored.');
+    await text(fish.locator('.fish-result-reading').filter({ hasText: 'Turbidity' }), 'Provisional Critical');
+    await text(fish, 'Estimated NTU');
     assert.equal(await fish.getByRole('progressbar').count(), 1);
     await page.waitForFunction(() => {
       const images = Array.from(document.querySelectorAll('.fish-result-photos img'));
@@ -150,7 +150,7 @@ async function main() {
     await goToFish();
     await analyze.click();
     await text(fish, 'Preliminary Assessment');
-    await text(fish, '3/4 valid parameters');
+    await text(fish, '3/3 match inputs available');
     await text(fish, '30.00 NTU');
     fixture = 'critical';
     await go();
@@ -162,6 +162,7 @@ async function main() {
     await text(fish, 'Confirmed critical: Dissolved Oxygen');
     await analyze.click();
     await text(fish.locator('.fish-result-reading').filter({ hasText: 'Dissolved Oxygen' }), 'Critical');
+    await text(fish, '3/3 match inputs available');
     assert.equal(await fish.getByRole('progressbar').count(), 0);
     assert.equal(await fish.getByRole('img').count(), 0);
     fixture = 'boundary';
@@ -177,10 +178,10 @@ async function main() {
       await text(trend.getByRole('table'), `${ntu.toFixed(2)} NTU · ${status}`);
       await goToFish();
       await analyze.click();
-      await text(fish, '3/4 valid parameters');
+      await text(fish, '3/3 match inputs available');
       await text(fish, `${ntu.toFixed(2)} NTU`);
-      await text(fish.locator('.fish-result-reading').filter({ hasText: 'Turbidity' }), status);
-      await text(fish, 'Estimated NTU. Not scored.');
+      await text(fish.locator('.fish-result-reading').filter({ hasText: 'Turbidity' }), `Provisional ${status}`);
+      await text(fish, 'Estimated NTU');
     }
     fixture = 'out-of-range';
     for (const [width, observed] of [[320, true], [390, false]]) {
