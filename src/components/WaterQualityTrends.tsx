@@ -3,6 +3,7 @@ import { CalendarDays, TrendingUp } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis, usePlotArea, useXAxisInverseDataSnapScale } from 'recharts';
 import { filterTrendReadings, makeTrendSeries, trendParameters, trendRanges, trendWindowStart, type TrendParameter, type TrendRange, type TrendReading } from '../lib/sensorTrends';
 import { approximateTurbidityNote, sensorTurbidityText } from '../lib/turbidityOutput';
+import { classCGuidelines, classCUrl, projectTurbidityReference } from '../lib/waterGuidelines';
 import { apiJson } from '../lib/api';
 
 type Lang = 'en' | 'tl';
@@ -221,5 +222,25 @@ export function WaterQualityTrends({ now, lang }: { now: number; lang: Lang }) {
             {shown.map(key => <td key={key}>{label(row, key)}</td>)}</tr>)}</tbody></table>
       </div>
     </details>}
+    <details className="dashboard-trend-readings">
+      <summary>{tl ? 'Mga sangguniang saklaw ng kalidad ng tubig' : 'Water quality reference ranges'}</summary>
+      <dl className="dashboard-water-reference">
+        {trendParameters.map(key => {
+          const range = key === 'turbidity' ? projectTurbidityReference : classCGuidelines[key];
+          if (!range) return null;
+          const endpoint = (value: number | undefined) => key === 'temperature' ? value?.toFixed(1) : value;
+          return <div key={key}>
+            <dt>{metadata[key][lang]}</dt>
+            <dd>{range.max === undefined ? '\u2265 ' : ''}{endpoint(range.min)}
+              {range.max === undefined ? '' : `\u2013${endpoint(range.max)}`}{key !== 'ph' && ` ${range.unit}`}</dd>
+            <dd>{key === 'turbidity' ? (tl ? 'Sanggunian ng proyekto' : 'Project reference')
+              : <a href={classCUrl} target="_blank" rel="noreferrer">{tl ? 'DENR Class C (tabang na tubig)' : 'DENR Class C (freshwater)'}</a>}</dd>
+          </div>;
+        })}
+      </dl>
+      <p className="dashboard-trend-caption">{tl
+        ? 'Hindi ito mga limitasyon para sa fish match o SMS. Tantiya ang NTU mula sa sensor habang hindi pa ito kalibrado.'
+        : 'These ranges do not set fish match or SMS thresholds. Turbidity readings remain estimates pending calibration.'}</p>
+    </details>
   </section>;
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chartValue, classCGuidelines } from './waterGuidelines';
+import { chartValue, classCGuidelines, projectTurbidityReference } from './waterGuidelines';
 import { lowOxygenGuidance, recommend, referenceThresholds } from './recommendations';
 
 test('official Class C chart values are separate from operational alert rules; no official turbidity NTU line', () => {
@@ -8,6 +8,8 @@ test('official Class C chart values are separate from operational alert rules; n
   assert.deepEqual(classCGuidelines.temperature, { min: 25, max: 31, unit: '°C' });
   assert.deepEqual(classCGuidelines.dissolvedOxygen, { min: 5, unit: 'mg/L' });
   assert.equal(classCGuidelines.turbidity, undefined);
+  assert.deepEqual(projectTurbidityReference, { min: 0, max: 100, unit: 'NTU' });
+  assert.equal(chartValue('turbidity', 110), 110, 'project reference does not cap measured values');
   assert.equal(chartValue('turbidity', 40, true), null);
   assert.equal(chartValue('ph', 15), null);
   assert.equal(chartValue('temperature', null), null);

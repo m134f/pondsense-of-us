@@ -804,6 +804,10 @@ body:has(.farmer-drawer[open]) { overflow: hidden; }
 .dashboard-trend-readings { min-width: 0; }
 .dashboard-trend-readings .farmer-table-frame { max-height: 230px; overflow: auto; }
 .dashboard-trend-readings td, .dashboard-trend-readings th { white-space: nowrap; padding: 6px 10px; text-align: left; font-size: .84rem; }
+.dashboard-water-reference { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 8px 0; font-size: .84rem; }
+.dashboard-water-reference dt { font-weight: 700; }
+.dashboard-water-reference dd:last-child { color: #425763; }
+.dashboard-water-reference a { text-decoration: underline; }
 .dashboard-fish-note { padding: 9px 11px; font-size: .9rem; }
 .dashboard-fish-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; border-radius: 6px; }
 .dashboard-fish-note[data-tone='safe'] { background: #e9f6ef; color: #14533d; }

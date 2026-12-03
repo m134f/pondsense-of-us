@@ -69,6 +69,16 @@ async function main() {
       assert.equal(await page.locator('.dashboard-monitor-grid article').count(), 4);
       assert.equal(await analyze.count(), 0);
       assert.ok(await noOverflow());
+      if (width === 320 || width === 1440) {
+        const reference = trend.locator('details').filter({ hasText: 'Water quality reference ranges' });
+        await reference.locator('summary').click();
+        await text(reference, '25.0\u201331.0 °C');
+        await text(reference, '0\u2013100 NTU');
+        await text(reference, 'Project reference');
+        assert.equal(await reference.getByRole('link', { name: 'DENR Class C (freshwater)' }).count(), 3);
+        assert.ok(await noOverflow());
+        await reference.locator('summary').click();
+      }
       if (width === 320) {
         await trend.getByRole('button', { name: '7 Days' }).click();
         await text(trend, 'No readings for this period.');

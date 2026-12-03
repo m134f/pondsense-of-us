@@ -8,6 +8,8 @@ export const classCGuidelines: Partial<Record<keyof WaterParams, { min?: number;
   dissolvedOxygen: { min: 5, unit: 'mg/L' }
 };
 
+export const projectTurbidityReference = { min: 0, max: 100, unit: 'NTU' } as const;
+
 export function chartValue(key: keyof WaterParams, value: number | null | undefined, estimated = false) {
   const limits: Partial<Record<keyof WaterParams, [number, number]>> = {
     ph: [0, 14], temperature: [-10, 60], dissolvedOxygen: [0, 30], turbidity: [0, 1000]
